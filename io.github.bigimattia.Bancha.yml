@@ -5,6 +5,8 @@ sdk: org.gnome.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
 command: bancha
+# Direct bundles retain metainfo; no remote AppStream catalog is published.
+appstream-compose: false
 finish-args:
   - --socket=wayland
   - --socket=fallback-x11
