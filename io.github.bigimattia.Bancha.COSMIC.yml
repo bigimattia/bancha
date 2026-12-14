@@ -1,0 +1,17 @@
+app-id: io.github.bigimattia.Bancha
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: bancha
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+build-options:
+  env:
+    BANCHA_BUILD_COSMIC: "1"
+modules:
+  - bancha.module.yml

@@ -1,10 +1,10 @@
-use std::{process::Command, time::Duration};
+use std::time::Duration;
 
 use cosmic::iced::platform_specific::shell::wayland::commands::popup::{destroy_popup, get_popup};
 use cosmic::iced::{Limits, Subscription, time, window::Id};
 use cosmic::prelude::*;
 use cosmic::widget;
-use keepawake_core::{Kind, OFF, REQUESTED, State, read_state, set_enabled};
+use keepawake_core::{Kind, OFF, REQUESTED, State, open_app, read_state, set_enabled};
 
 #[derive(Debug, Clone)]
 enum Message {
@@ -13,6 +13,7 @@ enum Message {
     Change(usize, bool),
     Refresh,
     OpenApp,
+    AppOpened(Result<(), String>),
     Finished(bool, Result<State, String>),
 }
 
@@ -55,7 +56,7 @@ impl cosmic::Application for Awake {
     type Executor = cosmic::executor::Default;
     type Flags = ();
     type Message = Message;
-    const APP_ID: &'static str = "io.github.bigimattia.RestaSveglio.Applet";
+    const APP_ID: &'static str = "io.github.bigimattia.Bancha.Applet";
 
     fn core(&self) -> &cosmic::Core {
         &self.core
@@ -152,20 +153,19 @@ impl cosmic::Application for Awake {
                 });
             }
             Message::OpenApp => {
-                match Command::new("flatpak")
-                    .args(["run", "io.github.bigimattia.RestaSveglio"])
-                    .spawn()
-                {
-                    Ok(mut child) => {
-                        std::thread::spawn(move || {
-                            let _ = child.wait();
-                        });
-                    }
-                    Err(error) => {
-                        self.error = Some(format!("Impossibile aprire l’app: {error}"));
-                        self.action_error = true;
-                    }
-                }
+                return Task::perform(
+                    async {
+                        tokio::task::spawn_blocking(open_app)
+                            .await
+                            .map_err(|error| error.to_string())
+                            .and_then(|result| result)
+                    },
+                    |result| cosmic::Action::App(Message::AppOpened(result)),
+                );
+            }
+            Message::AppOpened(result) => {
+                self.error = result.err();
+                self.action_error = self.error.is_some();
             }
             Message::Finished(write, result) => {
                 self.busy = false;

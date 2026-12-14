@@ -6,9 +6,9 @@ use std::time::Duration;
 use zbus::zvariant::{OwnedFd, OwnedObjectPath, OwnedValue, Value};
 use zbus::{fdo, Connection, Proxy};
 
-pub const BUS: &str = "io.github.bigimattia.RestaSveglio.Control";
-pub const PATH: &str = "/io/github/bigimattia/RestaSveglio/Control";
-const IFACE: &str = "io.github.bigimattia.RestaSveglio.Control1";
+pub const BUS: &str = "io.github.bigimattia.Bancha.Control";
+pub const PATH: &str = "/io/github/bigimattia/Bancha/Control";
+const IFACE: &str = "io.github.bigimattia.Bancha.Control1";
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const REQUEST: &str = "org.freedesktop.portal.Request";
@@ -63,7 +63,7 @@ impl Inhibitor {
     }
 
     async fn acquire(kind: Kind) -> Result<Self, String> {
-        if kind == Kind::Suspend && std::env::var("RESTA_SVEGLIO_LOGIND").as_deref() == Ok("1") {
+        if kind == Kind::Suspend && std::env::var("BANCHA_LOGIND").as_deref() == Ok("1") {
             return acquire_logind()
                 .await
                 .map(|fd| Self(Guard::Logind(fd)))
@@ -205,8 +205,20 @@ pub struct Control {
     idle: Option<Inhibitor>,
     suspend: Option<Inhibitor>,
 }
-#[zbus::interface(name = "io.github.bigimattia.RestaSveglio.Control1")]
+#[zbus::interface(name = "io.github.bigimattia.Bancha.Control1")]
 impl Control {
+    fn open_app(&self) -> fdo::Result<()> {
+        // This service is activated by the session bus, independently of the panel.
+        let mut child = std::process::Command::new("/app/bin/bancha")
+            .env_remove("WAYLAND_SOCKET")
+            .spawn()
+            .map_err(|error| fdo::Error::Failed(format!("Impossibile aprire Bancha: {error}")))?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
+
     fn state(&self) -> State {
         (
             self.idle.as_ref().map_or(OFF, Inhibitor::status),
@@ -259,9 +271,10 @@ pub fn serve() -> Result<(), String> {
     })
 }
 
-fn call<B>(method: &str, body: &B) -> Result<State, String>
+fn call<B, R>(method: &str, body: &B) -> Result<R, String>
 where
     B: serde::ser::Serialize + zbus::zvariant::DynamicType,
+    R: for<'de> serde::de::Deserialize<'de> + zbus::zvariant::Type,
 {
     block_on(future::race(
         async {
@@ -276,6 +289,10 @@ where
             Err("Il servizio Bancha non ha risposto".into())
         },
     ))
+}
+
+pub fn open_app() -> Result<(), String> {
+    call("OpenApp", &())
 }
 
 pub fn read_state() -> Result<State, String> {

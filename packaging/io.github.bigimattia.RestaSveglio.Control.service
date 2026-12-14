@@ -1,3 +1,0 @@
-[D-BUS Service]
-Name=io.github.bigimattia.RestaSveglio.Control
-Exec=/app/bin/resta-sveglio-cli service

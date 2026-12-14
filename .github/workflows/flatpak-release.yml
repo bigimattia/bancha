@@ -1,4 +1,4 @@
-name: Build and release Flatpak
+name: Build and release Flatpaks
 
 on:
   workflow_dispatch:
@@ -11,13 +11,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: Build and publish x86_64
+  build:
+    name: Build ${{ matrix.variant }} x86_64
     if: github.event.repository.private && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 50
-    permissions:
-      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [standard, cosmic]
     steps:
       - name: Check out source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -28,13 +30,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends dbus elfutils flatpak flatpak-builder ostree
-          eu-strip --version
-          eu-elfcompress --version
           rustup toolchain install stable --profile minimal
           rustup default stable
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
       - name: Test core, D-Bus service and UI
+        if: matrix.variant == 'standard'
         run: |
           cargo test --locked -p keepawake-core
           RESTA_TEST_SESSION_BUS=1 dbus-run-session -- \
@@ -42,41 +43,131 @@ jobs:
           node app/tests/ui.cjs
 
       - name: Build and verify the Flatpak
-        id: bundle
+        env:
+          VARIANT: ${{ matrix.variant }}
         run: |
-          version=$(python3 -c 'import json; print(json.load(open("app/tauri.conf.json"))["version"])')
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Expected a stable version in app/tauri.conf.json." >&2
+          set -euo pipefail
+          version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' app/tauri.conf.json)
+          bundle=bancha.flatpak
+          asset="bancha-${version}-x86_64.flatpak"
+          args=(--bundle-only)
+          if [[ "$VARIANT" == cosmic ]]; then
+            args+=(--cosmic)
+            bundle=bancha-cosmic.flatpak
+            asset="bancha-cosmic-${version}-x86_64.flatpak"
+          fi
+          dbus-run-session -- ./package-flatpak.sh "${args[@]}"
+
+          verify=$(mktemp -d)
+          trap 'rm -rf "$verify"' EXIT
+          ostree --repo="$verify" init --mode=archive
+          flatpak build-import-bundle "$verify" "$bundle"
+          ostree --repo="$verify" fsck
+          ref=app/io.github.bigimattia.Bancha/x86_64/stable
+          [[ "$(ostree --repo="$verify" refs)" == "$ref" ]]
+          files=$(ostree --repo="$verify" ls -R "$ref" /files/bin)
+          for program in bancha bancha-cli; do
+            grep -qE "^-.*[[:space:]]/files/bin/$program$" <<< "$files"
+          done
+          desktop=$(ostree --repo="$verify" ls -R "$ref" /files/share/applications)
+          applet_bin='[[:space:]]/files/bin/bancha-cosmic$'
+          applet_desktop='[[:space:]]/files/share/applications/io[.]github[.]bigimattia[.]Bancha[.]Applet[.]desktop$'
+          if [[ "$VARIANT" == cosmic ]]; then
+            grep -qE "^-.*$applet_bin" <<< "$files"
+            grep -qE "^-.*$applet_desktop" <<< "$desktop"
+          elif grep -qE "$applet_bin" <<< "$files" || grep -qE "$applet_desktop" <<< "$desktop"; then
+            echo "The standard Flatpak must not include the COSMIC applet." >&2
             exit 1
           fi
-          dbus-run-session -- ./package-flatpak.sh --bundle-only
-          verify=$(mktemp -d)
-          ostree --repo="$verify" init --mode=archive
-          flatpak build-import-bundle "$verify" bancha.flatpak
-          ostree --repo="$verify" fsck
-          ostree --repo="$verify" refs | grep -Fx app/io.github.bigimattia.RestaSveglio/x86_64/stable
-          asset="bancha-${version}-x86_64.flatpak"
-          mv bancha.flatpak "$asset"
-          sha256sum "$asset" > "$asset.sha256"
-          printf 'version=%s\nasset=%s\n' "$version" "$asset" >> "$GITHUB_OUTPUT"
 
-      - name: Publish to GitHub Releases
+          mkdir release-assets
+          mv "$bundle" "release-assets/$asset"
+          (cd release-assets && sha256sum "$asset" > "$asset.sha256")
+
+      - name: Upload bundle and SHA-256 checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: flatpak-${{ matrix.variant }}
+          path: release-assets/
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Publish both verified Flatpaks
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the release version
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: app/tauri.conf.json
+          sparse-checkout-cone-mode: false
+
+      - name: Download both builds
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: flatpak-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Stage and publish one GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.bundle.outputs.version }}
-          ASSET: ${{ steps.bundle.outputs.asset }}
         run: |
-          tag="v$VERSION"
-          # Refuse to reuse a tag: its source might differ from this build.
-          http_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
-            --header "Authorization: Bearer $GH_TOKEN" \
-            --header "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/$GITHUB_REPOSITORY/git/ref/tags/$tag")
-          if [ "$http_status" != 404 ]; then
-            echo "Cannot create a new tag $tag (GitHub HTTP $http_status). Bump the version if it exists." >&2
-            exit 1
-          fi
-          gh release create "$tag" "$ASSET" "$ASSET.sha256" \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Bancha $VERSION" \
-            --notes "Flatpak Linux x86_64 e checksum SHA-256. L’applet COSMIC si installa separatamente dai sorgenti."
+          set -euo pipefail
+          version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' app/tauri.conf.json)
+          tag="v$version"
+          cd release-assets
+          bundles=("bancha-${version}-x86_64.flatpak" "bancha-cosmic-${version}-x86_64.flatpak")
+          assets=()
+          for bundle in "${bundles[@]}"; do
+            [[ -s "$bundle" && -s "$bundle.sha256" ]]
+            sha256sum "$bundle" | cmp - "$bundle.sha256"
+            assets+=("$bundle" "$bundle.sha256")
+          done
+
+          assert_tag_unused() {
+            local status
+            status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+              --header "Authorization: Bearer $GH_TOKEN" \
+              --header "Accept: application/vnd.github+json" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/git/ref/tags/$tag")
+            if [[ "$status" != 404 ]]; then
+              echo "Cannot reuse tag $tag (GitHub HTTP $status)." >&2
+              return 1
+            fi
+          }
+          assert_tag_unused
+          repo="repos/$GITHUB_REPOSITORY"
+          # The list includes drafts, which a lookup by tag may not return.
+          gh api --paginate --slurp "$repo/releases?per_page=100" \
+            | jq -e --arg tag "$tag" 'all(.[][]; .tag_name != $tag)' >/dev/null
+
+          draft_id=$(gh api --method POST "$repo/releases" \
+            -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -F draft=true \
+            -f name="Bancha $version" \
+            -f body="Due Flatpak Linux x86_64: standard e COSMIC (con applet). Hanno lo stesso ID; installane solo uno. Ogni bundle ha un checksum SHA-256." \
+            --jq .id)
+          release="$repo/releases/$draft_id"
+          # If staging fails, remove only the draft we created, never a published release.
+          cleanup_draft() {
+            if [[ $(gh api "$release" --jq .draft) == true ]]; then
+              gh api --method DELETE "$release"
+            fi
+          }
+          trap cleanup_draft EXIT
+
+          for asset in "${assets[@]}"; do
+            gh api --method POST "https://uploads.github.com/$release/assets?name=$asset" \
+              --header "Content-Type: application/octet-stream" --input "$asset" >/dev/null
+          done
+          expected=$(printf '%s\n' "${assets[@]}" | LC_ALL=C sort)
+          uploaded=$(gh api "$release/assets" --jq '.[] | select(.state == "uploaded" and .size > 0) | .name' | LC_ALL=C sort)
+          [[ "$uploaded" == "$expected" ]]
+          assert_tag_unused
+          gh api --method PATCH "$release" -F draft=false --jq .html_url
+          trap - EXIT

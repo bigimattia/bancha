@@ -1645,7 +1645,7 @@ dependencies = [
 
 [[package]]
 name = "keepawake-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "async-io",
  "futures-lite",
@@ -2411,8 +2411,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "resta-sveglio"
-version = "0.1.1"
+name = "bancha"
+version = "0.2.0"
 dependencies = [
  "keepawake-core",
  "serde",

@@ -20,11 +20,11 @@ fn run(args: &[String]) -> Result<(), String> {
             *value == "on",
         )?,
         ["--help"] | ["-h"] | ["help"] => {
-            println!("resta-sveglio-cli status | screen on|off | sleep on|off | off");
+            println!("bancha-cli status | screen on|off | sleep on|off | off");
             return Ok(());
         }
         _ => {
-            return Err("Uso: resta-sveglio-cli status | screen on|off | sleep on|off | off".into())
+            return Err("Uso: bancha-cli status | screen on|off | sleep on|off | off".into())
         }
     };
     println!("screen={} sleep={}", status(state.0), status(state.1));

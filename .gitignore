@@ -9,3 +9,7 @@ cosmic/target/
 /*.flatpak
 
 cosmic/.test/
+/build-flatpak-cosmic/
+/flatpak-repo-cosmic/
+/.bancha-build-cache/
+/target-cosmic/

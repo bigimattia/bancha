@@ -110,7 +110,7 @@ fn shared_sessions_are_independent_and_denial_is_visible() {
             .unwrap()
     });
     let _service = Service(
-        Command::new(env!("CARGO_BIN_EXE_resta-sveglio-cli"))
+        Command::new(env!("CARGO_BIN_EXE_bancha-cli"))
             .arg("service")
             .spawn()
             .unwrap(),
@@ -125,7 +125,7 @@ fn shared_sessions_are_independent_and_denial_is_visible() {
     assert_eq!(set_enabled(Kind::Idle, true).unwrap(), (ACTIVE, OFF));
     assert_eq!(set_enabled(Kind::Idle, true).unwrap(), (ACTIVE, OFF));
     assert_eq!(set_enabled(Kind::Suspend, true).unwrap(), (ACTIVE, ACTIVE));
-    let cli = Command::new(env!("CARGO_BIN_EXE_resta-sveglio-cli"))
+    let cli = Command::new(env!("CARGO_BIN_EXE_bancha-cli"))
         .arg("status")
         .output()
         .unwrap();

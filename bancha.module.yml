@@ -1,0 +1,41 @@
+name: bancha
+buildsystem: simple
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/bancha/cargo-home
+    CARGO_NET_OFFLINE: 'true'
+build-commands:
+  - cargo --config .bancha-build-cache/standard.toml build --release --frozen -p bancha -p keepawake-core
+  - install -Dm755 target/release/bancha /app/bin/bancha
+  - install -Dm755 target/release/bancha-cli /app/bin/bancha-cli
+  - install -Dm644 packaging/io.github.bigimattia.Bancha.desktop /app/share/applications/io.github.bigimattia.Bancha.desktop
+  - install -Dm644 packaging/io.github.bigimattia.Bancha.metainfo.xml /app/share/metainfo/io.github.bigimattia.Bancha.metainfo.xml
+  - install -Dm644 LICENSE /app/share/licenses/bancha/LICENSE
+  - install -Dm644 packaging/io.github.bigimattia.Bancha.svg /app/share/icons/hicolor/scalable/apps/io.github.bigimattia.Bancha.svg
+  - install -Dm644 packaging/io.github.bigimattia.Bancha.Control.service /app/share/dbus-1/services/io.github.bigimattia.Bancha.Control.service
+  - |
+    if [ "${BANCHA_BUILD_COSMIC:-0}" = 1 ]; then
+      cargo --config .bancha-build-cache/cosmic.toml build --manifest-path cosmic/Cargo.toml --release --frozen --target-dir target-cosmic
+      install -Dm755 target-cosmic/release/bancha-cosmic /app/bin/bancha-cosmic
+      install -Dm644 cosmic/io.github.bigimattia.Bancha.Applet.desktop /app/share/applications/io.github.bigimattia.Bancha.Applet.desktop
+    fi
+sources:
+  - type: dir
+    path: .
+    skip:
+      - target
+      - .cargo
+      - vendor
+      - cosmic/.cargo
+      - cosmic/vendor
+      - cosmic/target
+      - target-cosmic
+      - build-flatpak
+      - build-flatpak-cosmic
+      - flatpak-repo
+      - flatpak-repo-cosmic
+      - bancha.flatpak
+      - bancha-cosmic.flatpak
+      - .flatpak-builder
+      - .git

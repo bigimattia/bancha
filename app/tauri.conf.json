@@ -1,7 +1,7 @@
 {
   "productName": "Bancha",
-  "version": "0.1.1",
-  "identifier": "io.github.bigimattia.RestaSveglio",
+  "version": "0.2.0",
+  "identifier": "io.github.bigimattia.Bancha",
   "build": { "frontendDist": "./ui" },
   "app": {
     "withGlobalTauri": true,
