@@ -3,6 +3,10 @@ name: Build and release Flatpaks
 on:
   workflow_dispatch:
     inputs:
+      reuse_run_id:
+        description: Optional previous build run ID; rebuild failed or changed editions only
+        type: string
+        default: ''
       publish:
         description: Publish a private GitHub Release (default branch only)
         type: boolean
@@ -16,15 +20,44 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  plan:
+    name: Decide which Flatpaks to rebuild
+    if: github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      reused: ${{ steps.plan.outputs.reused }}
+    steps:
+      - name: Check out source and its history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Test bundle recovery logic
+        run: python3 tests/test_flatpak_recovery.py
+
+      - name: Plan build matrix
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REUSE_RUN_ID: ${{ inputs.reuse_run_id }}
+        run: python3 .github/scripts/flatpak-recovery.py plan
+
   build:
     name: Build ${{ matrix.variant }} x86_64
-    if: github.event.repository.private
+    needs: plan
+    if: needs.plan.outputs.build != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        variant: [standard, cosmic, gnome, kde]
+        variant: ${{ fromJSON(needs.plan.outputs.build) }}
     steps:
       - name: Check out source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -101,7 +134,13 @@ jobs:
             grep -qE "^-.*$applet_desktop" <<< "$desktop"
             ostree --repo="$verify" cat "$ref" /files/share/applications/io.github.bigimattia.Bancha.Applet.desktop |
               grep -Fxq 'X-CosmicApplet=true'
-            ostree --repo="$verify" cat "$ref" /metadata | grep -Eq '^sockets=([^;]*;)*inherit-wayland-socket(;|$)'
+            metadata=$(ostree --repo="$verify" cat "$ref" /metadata)
+            grep -Eq '^sockets=([^;]*;)*wayland(;|$)' <<< "$metadata"
+            if grep -Fq 'inherit-wayland-socket' <<< "$metadata"; then
+              echo "The inherited socket belongs only in the host applet launcher." >&2; exit 1
+            fi
+            grep -Fxq 'org.freedesktop.login1=talk' <<< "$metadata"
+            grep -Fxq 'BANCHA_LOGIND=1' <<< "$metadata"
           elif grep -qE "$applet_bin" <<< "$files" || grep -qE "$applet_desktop" <<< "$desktop"; then
             echo "Only the COSMIC Flatpak should include its applet." >&2
             exit 1
@@ -143,9 +182,38 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  assemble:
+    name: Assemble and verify all four Flatpaks
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Download and verify fresh and reused bundles
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REUSED: ${{ needs.plan.outputs.reused }}
+        run: python3 .github/scripts/flatpak-recovery.py assemble
+
+      - name: Upload the complete verified set
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: bancha-flatpaks
+          path: release-assets/
+          if-no-files-found: error
+          compression-level: 0
+
   release:
     name: Publish verified Flatpaks and desktop setup scripts
-    needs: build
+    needs: assemble
     if: inputs.publish && github.event.repository.private && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -159,12 +227,11 @@ jobs:
           sparse-checkout: app/tauri.conf.json
           sparse-checkout-cone-mode: false
 
-      - name: Download both builds
+      - name: Download the complete verified set
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          pattern: flatpak-*
+          name: bancha-flatpaks
           path: release-assets
-          merge-multiple: true
 
       - name: Stage and publish one GitHub Release
         env:

@@ -10,7 +10,7 @@ appstream-compose: false
 finish-args:
   - --socket=wayland
   - --env=GDK_BACKEND=wayland
-  - --socket=inherit-wayland-socket
+  # The host launcher passes inherit-wayland-socket only when running the applet.
   - --device=dri
   - --env=BANCHA_LOGIND=1
   - --system-talk-name=org.freedesktop.login1

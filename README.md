@@ -90,4 +90,8 @@ Il comando con `dbus-run-session` avvia un bus isolato e un portale simulato. Pe
 
 Da **Actions → Build and release Flatpaks → Run workflow**, avvia il workflow manualmente. Senza `publish` produce solo gli artefatti Actions. Con `publish`, dal branch predefinito, allega a una release privata i quattro Flatpak x86_64, i tre script di registrazione e i checksum SHA-256. Non pubblica fuori da GitHub e non parte sui push.
 
+Per recuperare una build parzialmente riuscita, avvia lo stesso workflow sul branch con il fix e inserisci in `reuse_run_id` il numero del run precedente (la parte dopo `/actions/runs/`). Il run sorgente deve essere completato e provenire da un commit dello stesso repository già nella storia del branch. Vengono ricompilate le edizioni fallite, quelle senza artefatto disponibile e quelle i cui sorgenti sono cambiati. Una modifica condivisa ricompila tutte le edizioni. A build completata, `bancha-flatpaks` contiene tutti e quattro i bundle, gli script e i relativi checksum verificati. Se non hai apportato modifiche al codice, puoi anche usare **Re-run failed jobs** sul run originale; GitHub usa lo stesso commit.
+
+Nell'edizione COSMIC il manifest espone Wayland normalmente. Lo script host aggiunge il socket ereditato **solo** al comando che lancia l’applet dal pannello, così il builder non deve conoscere quel permesso.
+
 La versione viene letta da `app/tauri.conf.json`: per una nuova release incrementala prima del lancio. Il workflow non riutilizza un tag già esistente e non sostituisce asset pubblicati.
