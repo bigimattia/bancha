@@ -1,0 +1,13 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "KPlugin": {
+    "Id": "io.github.bigimattia.Bancha",
+    "Name": "Bancha",
+    "Description": "Controlla l’inattività dello schermo e la sospensione",
+    "Icon": "io.github.bigimattia.Bancha",
+    "Category": "System Information",
+    "License": "MIT",
+    "Version": "1.0"
+  },
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

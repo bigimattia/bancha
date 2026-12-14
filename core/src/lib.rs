@@ -1,8 +1,11 @@
 use async_io::{block_on, Timer};
+use event_listener::Event;
+use std::io::Write;
+use std::path::{Path as FsPath, PathBuf};
 use futures_lite::{future, StreamExt};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use zbus::zvariant::{OwnedFd, OwnedObjectPath, OwnedValue, Value};
 use zbus::{fdo, Connection, Proxy};
 
@@ -16,7 +19,9 @@ const PORTAL_LIMIT: Duration = Duration::from_secs(8);
 pub const OFF: u8 = 0;
 pub const ACTIVE: u8 = 1;
 pub const REQUESTED: u8 = 2;
-pub type State = (u8, u8);
+/// Suspend status, screen status, saved screen preference, remaining seconds.
+pub type PowerState = (u8, u8, bool, u64);
+pub const MAX_POWER_SECONDS: u64 = 7 * 24 * 60 * 60;
 static SERIAL: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,15 +42,7 @@ impl Kind {
             Self::Suspend => "Bancha: impedisci la sospensione automatica",
         }
     }
-    fn parse(flag: u32) -> fdo::Result<Self> {
-        match flag {
-            8 => Ok(Self::Idle),
-            4 => Ok(Self::Suspend),
-            _ => Err(fdo::Error::InvalidArgs(
-                "Modalità di inibizione sconosciuta".into(),
-            )),
-        }
-    }
+
 }
 
 enum Guard {
@@ -200,11 +197,77 @@ async fn acquire_logind() -> Result<OwnedFd, String> {
     .await
 }
 
-#[derive(Default)]
 pub struct Control {
     idle: Option<Inhibitor>,
     suspend: Option<Inhibitor>,
+    deadline: Option<Instant>,
+    keep_screen: bool,
+    preference: Option<PathBuf>,
+    wake_timer: std::sync::Arc<Event>,
 }
+
+impl Control {
+    fn new(preference: Option<PathBuf>, wake_timer: std::sync::Arc<Event>) -> Self {
+        let keep_screen = preference.as_ref().and_then(|path| std::fs::read_to_string(path).ok())
+            .is_some_and(|value| value.trim() == "1");
+        Self { idle: None, suspend: None, deadline: None, keep_screen, preference, wake_timer }
+    }
+
+    async fn stop(&mut self) {
+        self.deadline = None;
+        self.wake_timer.notify(1);
+        let idle = self.idle.take();
+        let suspend = self.suspend.take();
+        future::zip(release(idle), release(suspend)).await;
+    }
+
+    async fn sync_screen(&mut self) {
+        if self.suspend.is_some() && self.keep_screen {
+            if self.idle.is_none() {
+                // Screen is optional: don't discard a valid suspend inhibitor when
+                // the portal rejects idle. PowerState exposes the actual outcome.
+                self.idle = Inhibitor::acquire(Kind::Idle).await.ok();
+            }
+        } else {
+            release(self.idle.take()).await;
+        }
+    }
+
+    async fn expire(&mut self) {
+        if self.deadline.is_some_and(|deadline| deadline <= Instant::now()) {
+            self.stop().await;
+        }
+    }
+}
+
+async fn release(guard: Option<Inhibitor>) {
+    if let Some(guard) = guard {
+        guard.release().await;
+    }
+}
+
+fn settings_path() -> Option<PathBuf> {
+    let dir = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
+    dir.is_absolute().then(|| dir.join("bancha/keep-screen"))
+}
+
+fn save_preference(path: &FsPath, keep: bool) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let parent = path.parent().expect("preference file has a parent");
+    std::fs::create_dir_all(parent)?;
+    let temp = parent.join(format!(".keep-screen-{}-{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed)));
+    let mut file = std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&temp)?;
+    let result = (|| {
+        file.write_all(if keep { b"1\n" } else { b"0\n" })?;
+        file.sync_all()?;
+        std::fs::rename(&temp, path)
+    })();
+    if result.is_err() { let _ = std::fs::remove_file(temp); }
+    result
+}
+
 #[zbus::interface(name = "io.github.bigimattia.Bancha.Control1")]
 impl Control {
     fn open_app(&self) -> fdo::Result<()> {
@@ -219,55 +282,81 @@ impl Control {
         Ok(())
     }
 
-    fn state(&self) -> State {
+    fn power_state(&self) -> PowerState {
+        let remaining = self.deadline.map_or(0, |deadline| {
+            let duration = deadline.saturating_duration_since(Instant::now());
+            // A timed state cannot report 0 (indefinite) while awaiting release.
+            (duration.as_secs() + u64::from(duration.subsec_nanos() > 0)).max(1)
+        });
         (
-            self.idle.as_ref().map_or(OFF, Inhibitor::status),
             self.suspend.as_ref().map_or(OFF, Inhibitor::status),
+            self.idle.as_ref().map_or(OFF, Inhibitor::status),
+            self.keep_screen,
+            remaining,
         )
     }
 
-    async fn set_enabled(&mut self, flag: u32, enabled: bool) -> fdo::Result<State> {
-        let kind = Kind::parse(flag)?;
-        let slot = match kind {
-            Kind::Idle => &mut self.idle,
-            Kind::Suspend => &mut self.suspend,
-        };
-        match (enabled, slot.is_some()) {
-            (true, false) => {
-                *slot = Some(Inhibitor::acquire(kind).await.map_err(fdo::Error::Failed)?)
-            }
-            (false, true) => {
-                if let Some(guard) = slot.take() {
-                    guard.release().await;
-                }
-            }
-            _ => {}
+    async fn set_power(&mut self, enabled: bool, duration_seconds: u64) -> fdo::Result<PowerState> {
+        if duration_seconds > MAX_POWER_SECONDS {
+            return Err(fdo::Error::InvalidArgs("Durata massima: 7 giorni".into()));
         }
-        Ok(self.state())
+        self.expire().await;
+        if enabled {
+            if self.suspend.is_none() {
+                self.suspend = Some(Inhibitor::acquire(Kind::Suspend).await.map_err(fdo::Error::Failed)?);
+            }
+            self.deadline = (duration_seconds > 0).then(|| Instant::now() + Duration::from_secs(duration_seconds));
+            self.wake_timer.notify(1);
+            // Do not wait on a new idle portal request if the short timer has
+            // already elapsed by the time the screen operation finishes.
+            self.sync_screen().await;
+            self.expire().await;
+        } else {
+            self.stop().await;
+        }
+        Ok(self.power_state())
     }
 
-    async fn stop_all(&mut self) -> State {
-        if let Some(guard) = self.idle.take() {
-            guard.release().await;
+    async fn toggle_power(&mut self, duration_seconds: u64) -> fdo::Result<PowerState> {
+        self.expire().await;
+        let enable = self.suspend.is_none();
+        self.set_power(enable, duration_seconds).await
+    }
+
+    async fn set_screen_preference(&mut self, keep: bool) -> fdo::Result<PowerState> {
+        self.expire().await;
+        if self.keep_screen != keep {
+            if let Some(path) = self.preference.as_ref() {
+                save_preference(path, keep)
+                    .map_err(|error| fdo::Error::Failed(format!("Impossibile salvare la preferenza schermo: {error}")))?;
+            }
+            self.keep_screen = keep;
         }
-        if let Some(guard) = self.suspend.take() {
-            guard.release().await;
-        }
-        self.state()
+        self.sync_screen().await;
+        self.expire().await;
+        Ok(self.power_state())
     }
 }
 
 pub fn serve() -> Result<(), String> {
     block_on(async {
-        let _service = zbus::connection::Builder::session()
+        let wake = std::sync::Arc::new(Event::new());
+        let service = zbus::connection::Builder::session()
             .and_then(|b| b.name(BUS))
-            .and_then(|b| b.serve_at(PATH, Control::default()))
+            .and_then(|b| b.serve_at(PATH, Control::new(settings_path(), wake.clone())))
             .map_err(|e| e.to_string())?
-            .build()
-            .await
-            .map_err(|e| e.to_string())?;
-        std::future::pending::<()>().await;
-        Ok(())
+            .build().await.map_err(|e| e.to_string())?;
+        let handle = service.object_server().interface::<_, Control>(PATH).await.map_err(|e| e.to_string())?;
+        loop {
+            let changes = wake.listen();
+            let deadline = handle.get().await.deadline;
+            if let Some(deadline) = deadline {
+                future::race(async { Timer::at(deadline).await; }, changes).await;
+                handle.get_mut().await.expire().await;
+            } else {
+                changes.await;
+            }
+        }
     })
 }
 
@@ -295,32 +384,56 @@ pub fn open_app() -> Result<(), String> {
     call("OpenApp", &())
 }
 
-pub fn read_state() -> Result<State, String> {
-    call("State", &())
+pub fn read_power() -> Result<PowerState, String> {
+    call("PowerState", &())
 }
-pub fn set_enabled(kind: Kind, enabled: bool) -> Result<State, String> {
-    call("SetEnabled", &(kind.flag(), enabled))
+pub fn set_power(enabled: bool, duration_seconds: u64) -> Result<PowerState, String> {
+    call("SetPower", &(enabled, duration_seconds))
 }
-pub fn stop_all() -> Result<State, String> {
-    call("StopAll", &())
+pub fn toggle_power(duration_seconds: u64) -> Result<PowerState, String> {
+    call("TogglePower", &(duration_seconds,))
+}
+pub fn set_screen_preference(keep: bool) -> Result<PowerState, String> {
+    call("SetScreenPreference", &(keep,))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn flags_are_independent() {
-        assert_eq!(Kind::parse(8).unwrap(), Kind::Idle);
-        assert_eq!(Kind::parse(4).unwrap(), Kind::Suspend);
-        assert!(Kind::parse(12).is_err());
+    use std::fs::File;
+    use std::os::fd::OwnedFd as StdFd;
+    use std::sync::Arc;
+
+    fn stub() -> Inhibitor {
+        let fd: StdFd = File::open("/dev/null").unwrap().into();
+        Inhibitor(Guard::Logind(fd.into()))
     }
+
     #[test]
-    fn state_starts_off_and_disabling_is_idempotent() {
+    fn expiry_releases_both_guards_and_keeps_screen_preference() {
         block_on(async {
-            let mut state = Control::default();
-            assert_eq!(state.state(), (OFF, OFF));
-            assert_eq!(state.set_enabled(8, false).await.unwrap(), (OFF, OFF));
-            assert_eq!(state.stop_all().await, (OFF, OFF));
+            let mut control = Control::new(None, Arc::new(Event::new()));
+            control.keep_screen = true;
+            control.suspend = Some(stub());
+            control.idle = Some(stub());
+            control.deadline = Some(Instant::now() + Duration::from_secs(60));
+            control.expire().await;
+            assert_eq!(control.power_state(), (ACTIVE, ACTIVE, true, 60));
+            control.deadline = Some(Instant::now());
+            control.expire().await;
+            assert_eq!(control.power_state(), (OFF, OFF, true, 0));
+        });
+    }
+
+    #[test]
+    fn switching_screen_off_does_not_release_suspend() {
+        block_on(async {
+            let mut control = Control::new(None, Arc::new(Event::new()));
+            control.keep_screen = true;
+            control.suspend = Some(stub());
+            control.idle = Some(stub());
+            assert_eq!(control.set_screen_preference(false).await.unwrap(), (ACTIVE, OFF, false, 0));
+            assert_eq!(control.set_power(false, 0).await.unwrap(), (OFF, OFF, false, 0));
         });
     }
 }

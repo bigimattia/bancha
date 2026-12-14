@@ -7,8 +7,10 @@ suffix=
 for arg; do
   case "$arg" in
     --bundle|--bundle-only) [ -z "$bundle" ] || exit 2; bundle="$arg" ;;
-    --cosmic) suffix=-cosmic ;;
-    *) echo "Uso: $0 [--bundle|--bundle-only] [--cosmic]" >&2; exit 2 ;;
+    --cosmic|--gnome|--kde)
+      [ -z "$suffix" ] || { echo "Scegli una sola edizione." >&2; exit 2; }
+      suffix="-${arg#--}" ;;
+    *) echo "Uso: $0 [--bundle|--bundle-only] [--cosmic|--gnome|--kde]" >&2; exit 2 ;;
   esac
 done
 for cmd in cargo flatpak flatpak-builder; do
@@ -33,10 +35,11 @@ vendor() {
   sed -i "s|^directory = .*|directory = \"/run/build/bancha/$cache/$variant\"|" "$cache/$variant.toml"
 }
 vendor standard
-if [ "$suffix" = -cosmic ]; then
-  manifest="$id.COSMIC.yml"
-  vendor cosmic --manifest-path cosmic/Cargo.toml
-fi
+case "$suffix" in
+  -cosmic) manifest="$id.COSMIC.yml"; vendor cosmic --manifest-path cosmic/Cargo.toml ;;
+  -gnome) manifest="$id.GNOME.yml" ;;
+  -kde) manifest="$id.KDE.yml" ;;
+esac
 
 repo="flatpak-repo$suffix"
 set -- --user --install-deps-from=flathub --default-branch=stable --force-clean

@@ -1,48 +1,52 @@
-use keepawake_core::{read_state, set_enabled, stop_all, Kind, State as BusState};
+use keepawake_core::{PowerState, read_power, set_power, set_screen_preference};
 use serde::Serialize;
 
 #[derive(Serialize)]
 struct State {
-    screen: u8,
     sleep: u8,
+    screen: u8,
+    keep_screen: bool,
+    remaining_seconds: u64,
 }
-impl From<BusState> for State {
-    fn from(pair: BusState) -> Self {
+
+impl From<PowerState> for State {
+    fn from((sleep, screen, keep_screen, remaining_seconds): PowerState) -> Self {
         Self {
-            screen: pair.0,
-            sleep: pair.1,
+            sleep,
+            screen,
+            keep_screen,
+            remaining_seconds,
         }
     }
 }
+
 async fn in_worker(
-    work: impl FnOnce() -> Result<BusState, String> + Send + 'static,
+    work: impl FnOnce() -> Result<PowerState, String> + Send + 'static,
 ) -> Result<State, String> {
     tauri::async_runtime::spawn_blocking(work)
         .await
         .map_err(|e| e.to_string())?
         .map(Into::into)
 }
+
 #[tauri::command]
 async fn state() -> Result<State, String> {
-    in_worker(read_state).await
+    in_worker(read_power).await
 }
+
 #[tauri::command]
-async fn toggle(mode: String, enabled: bool) -> Result<State, String> {
-    let kind = match mode.as_str() {
-        "screen" => Kind::Idle,
-        "sleep" => Kind::Suspend,
-        _ => return Err("Modalità sconosciuta".into()),
-    };
-    in_worker(move || set_enabled(kind, enabled)).await
+async fn power(enabled: bool, duration_seconds: u64) -> Result<State, String> {
+    in_worker(move || set_power(enabled, duration_seconds)).await
 }
+
 #[tauri::command]
-async fn disable_all() -> Result<State, String> {
-    in_worker(stop_all).await
+async fn screen_preference(keep: bool) -> Result<State, String> {
+    in_worker(move || set_screen_preference(keep)).await
 }
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![state, toggle, disable_all])
+        .invoke_handler(tauri::generate_handler![state, power, screen_preference])
         .run(tauri::generate_context!())
         .expect("Impossibile avviare Bancha");
 }

@@ -1,0 +1,18 @@
+app-id: io.github.bigimattia.Bancha
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: bancha
+# Direct bundles retain metainfo; no remote AppStream catalog is published.
+appstream-compose: false
+finish-args:
+  - --socket=wayland
+  - --env=GDK_BACKEND=wayland
+  - --device=dri
+build-options:
+  env:
+    BANCHA_DESKTOP: kde
+modules:
+  - bancha.module.yml

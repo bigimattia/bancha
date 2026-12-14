@@ -2,6 +2,11 @@ name: Build and release Flatpaks
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a private GitHub Release (default branch only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,13 +18,13 @@ concurrency:
 jobs:
   build:
     name: Build ${{ matrix.variant }} x86_64
-    if: github.event.repository.private && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: github.event.repository.private
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        variant: [standard, cosmic]
+        variant: [standard, cosmic, gnome, kde]
     steps:
       - name: Check out source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -38,7 +43,7 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends dbus elfutils flatpak flatpak-builder ostree
+          sudo apt-get install -y --no-install-recommends dbus elfutils flatpak flatpak-builder libglib2.0-bin ostree python3
           rustup toolchain install stable --profile minimal
           rustup default stable
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -50,6 +55,10 @@ jobs:
           RESTA_TEST_SESSION_BUS=1 dbus-run-session -- \
             cargo test --locked -p keepawake-core --test session_bus -- --ignored
           node app/tests/ui.cjs
+          python3 tests/test_cosmic_setup.py
+          node --input-type=module --check < gnome/extension.js
+          sh gnome/test-setup.sh
+          sh kde/test-setup.sh
 
       - name: Build and verify the Flatpak
         env:
@@ -60,11 +69,15 @@ jobs:
           bundle=bancha.flatpak
           asset="bancha-${version}-x86_64.flatpak"
           args=(--bundle-only)
-          if [[ "$VARIANT" == cosmic ]]; then
-            args+=(--cosmic)
-            bundle=bancha-cosmic.flatpak
-            asset="bancha-cosmic-${version}-x86_64.flatpak"
-          fi
+          case "$VARIANT" in
+            standard) ;;
+            cosmic|gnome|kde)
+              args+=("--$VARIANT")
+              bundle="bancha-$VARIANT.flatpak"
+              asset="bancha-$VARIANT-${version}-x86_64.flatpak"
+              ;;
+            *) exit 2 ;;
+          esac
           dbus-run-session -- ./package-flatpak.sh "${args[@]}"
 
           verify=$(mktemp -d)
@@ -86,14 +99,41 @@ jobs:
           if [[ "$VARIANT" == cosmic ]]; then
             grep -qE "^-.*$applet_bin" <<< "$files"
             grep -qE "^-.*$applet_desktop" <<< "$desktop"
+            ostree --repo="$verify" cat "$ref" /files/share/applications/io.github.bigimattia.Bancha.Applet.desktop |
+              grep -Fxq 'X-CosmicApplet=true'
+            ostree --repo="$verify" cat "$ref" /metadata | grep -Eq '^sockets=([^;]*;)*inherit-wayland-socket(;|$)'
           elif grep -qE "$applet_bin" <<< "$files" || grep -qE "$applet_desktop" <<< "$desktop"; then
-            echo "The standard Flatpak must not include the COSMIC applet." >&2
+            echo "Only the COSMIC Flatpak should include its applet." >&2
             exit 1
           fi
 
+          check_file() { ostree --repo="$verify" cat "$ref" "$1" | cmp - "$2"; }
+          payload=$(ostree --repo="$verify" ls -R "$ref" /files/share)
+          if [[ "$VARIANT" == gnome ]]; then
+            check_file /files/share/bancha/gnome/extension.js gnome/extension.js
+            check_file /files/share/bancha/gnome/metadata.json gnome/metadata.json
+            check_file /files/share/bancha/gnome/icon.png packaging/io.github.bigimattia.Bancha.png
+          elif grep -qF '/files/share/bancha/gnome' <<< "$payload"; then
+            echo "Unexpected GNOME extension." >&2; exit 1
+          fi
+          if [[ "$VARIANT" == kde ]]; then
+            check_file /files/share/bancha/kde/widget/metadata.json kde/widget/metadata.json
+            check_file /files/share/bancha/kde/widget/contents/ui/main.qml kde/widget/contents/ui/main.qml
+            check_file /files/share/bancha/kde/widget/contents/images/bancha.png packaging/io.github.bigimattia.Bancha.png
+          elif grep -qF '/files/share/bancha/kde' <<< "$payload"; then
+            echo "Unexpected KDE widget." >&2; exit 1
+          fi
           mkdir release-assets
           mv "$bundle" "release-assets/$asset"
-          (cd release-assets && sha256sum "$asset" > "$asset.sha256")
+          assets=("$asset")
+          if [[ "$VARIANT" != standard ]]; then
+            setup="bancha-$VARIANT-setup.sh"
+            source="$setup"
+            if [[ "$VARIANT" != cosmic ]]; then source="$VARIANT/$setup"; fi
+            install -m644 "$source" "release-assets/$setup"
+            assets+=("$setup")
+          fi
+          (cd release-assets; for name in "${assets[@]}"; do sha256sum "$name" > "$name.sha256"; done)
 
       - name: Upload bundle and SHA-256 checksum
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -104,8 +144,9 @@ jobs:
           compression-level: 0
 
   release:
-    name: Publish both verified Flatpaks
+    name: Publish verified Flatpaks and desktop setup scripts
     needs: build
+    if: inputs.publish && github.event.repository.private && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -133,12 +174,15 @@ jobs:
           version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' app/tauri.conf.json)
           tag="v$version"
           cd release-assets
-          bundles=("bancha-${version}-x86_64.flatpak" "bancha-cosmic-${version}-x86_64.flatpak")
+          deliverables=("bancha-${version}-x86_64.flatpak")
+          for variant in cosmic gnome kde; do
+            deliverables+=("bancha-$variant-${version}-x86_64.flatpak" "bancha-$variant-setup.sh")
+          done
           assets=()
-          for bundle in "${bundles[@]}"; do
-            [[ -s "$bundle" && -s "$bundle.sha256" ]]
-            sha256sum "$bundle" | cmp - "$bundle.sha256"
-            assets+=("$bundle" "$bundle.sha256")
+          for name in "${deliverables[@]}"; do
+            [[ -s "$name" && -s "$name.sha256" ]]
+            sha256sum "$name" | cmp - "$name.sha256"
+            assets+=("$name" "$name.sha256")
           done
 
           assert_tag_unused() {
@@ -161,7 +205,7 @@ jobs:
           draft_id=$(gh api --method POST "$repo/releases" \
             -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -F draft=true \
             -f name="Bancha $version" \
-            -f body="Due Flatpak Linux x86_64: standard e COSMIC (con applet). Hanno lo stesso ID; installane solo uno. Ogni bundle ha un checksum SHA-256." \
+            -f body="Quattro Flatpak Linux x86_64: standard, COSMIC, GNOME e KDE Plasma. Hanno lo stesso ID: installane uno. Ogni integrazione ha uno script di registrazione utente; bundle e script hanno checksum SHA-256." \
             --jq .id)
           release="$repo/releases/$draft_id"
           # If staging fails, remove only the draft we created, never a published release.

@@ -13,22 +13,45 @@
       <span class="mark" aria-hidden="true">🍵</span>
       <div><h1>Bancha</h1><p>Decidi quando il PC può andare a riposo.</p></div>
     </header>
-    <section aria-label="Inibizioni">
-      <label class="row">
-        <span><strong>Schermo attivo</strong><small>Evita lo spegnimento o il blocco per inattività.</small></span>
-        <input id="screen" type="checkbox" role="switch" aria-label="Schermo attivo" disabled>
-      </label>
+    <section aria-label="PC attivo">
       <label class="row">
         <span><strong>PC attivo</strong><small>Impedisce la sospensione automatica.</small></span>
-        <input id="sleep" type="checkbox" role="switch" aria-label="PC attivo" disabled>
+        <input id="sleep" type="checkbox" role="switch" disabled>
+      </label>
+      <label class="row choice">
+        <span>Durata <small>Si applica alla prossima attivazione.</small></span>
+        <select id="duration" disabled>
+          <option value="3600">1 ora</option>
+          <option value="0">Senza scadenza</option>
+          <option value="custom">Personalizza…</option>
+        </select>
       </label>
     </section>
-    <footer>
-      <p class="status" id="status" role="status">Connessione al servizio…</p>
-      <button id="stop" type="button" disabled>Disattiva tutto</button>
-    </footer>
-    <p class="hint">Le impostazioni durano fino alla disattivazione o alla fine della sessione, anche se chiudi questa finestra.</p>
+    <footer><p class="status" id="status" role="status">Connessione al servizio…</p></footer>
     <p id="error" class="error" role="alert" hidden></p>
+    <details>
+      <summary>Impostazioni</summary>
+      <label class="row">
+        <span><strong>Mantieni acceso lo schermo</strong><small>Solo quando «PC attivo» è acceso.</small></span>
+        <input id="screen" type="checkbox" role="switch" disabled>
+      </label>
+      <p class="hint">Aggiungi questi comandi alle scorciatoie personalizzate del desktop e associa i tasti che preferisci.</p>
+      <label class="command">Attiva per 1 ora o disattiva<input type="text" readonly value="flatpak run --command=bancha-cli io.github.bigimattia.Bancha power toggle 1h"></label>
+      <label class="command">Disattiva<input type="text" readonly value="flatpak run --command=bancha-cli io.github.bigimattia.Bancha power off"></label>
+    </details>
   </main>
+  <dialog id="custom">
+    <form method="dialog">
+      <h2>Durata personalizzata</h2>
+      <label class="command">Minuti (da 1 a 10080)
+        <input id="minutes" type="number" min="1" max="10080" step="1" value="60" required>
+      </label>
+      <p class="hint">Massimo 7 giorni.</p>
+      <div class="dialog-actions">
+        <button value="cancel" formnovalidate>Annulla</button>
+        <button value="save">Usa durata</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>

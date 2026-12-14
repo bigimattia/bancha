@@ -24,10 +24,32 @@ build-commands:
       install -Dm755 target-cosmic/release/bancha-cosmic /app/bin/bancha-cosmic
       install -Dm644 cosmic/io.github.bigimattia.Bancha.Applet.desktop /app/share/applications/io.github.bigimattia.Bancha.Applet.desktop
     fi
+  - |
+    set -eu
+    icon=packaging/io.github.bigimattia.Bancha.png
+    case "${BANCHA_DESKTOP:-}" in
+      gnome)
+        install -Dm644 gnome/extension.js /app/share/bancha/gnome/extension.js
+        install -Dm644 gnome/metadata.json /app/share/bancha/gnome/metadata.json
+        install -Dm644 "$icon" /app/share/bancha/gnome/icon.png
+        ;;
+      kde)
+        install -Dm644 kde/widget/metadata.json /app/share/bancha/kde/widget/metadata.json
+        install -Dm644 kde/widget/contents/ui/main.qml /app/share/bancha/kde/widget/contents/ui/main.qml
+        install -Dm644 "$icon" /app/share/bancha/kde/widget/contents/images/bancha.png
+        ;;
+    esac
 sources:
   - type: dir
     path: .
     skip:
+      - build-flatpak-gnome
+      - build-flatpak-kde
+      - flatpak-repo-gnome
+      - flatpak-repo-kde
+      - bancha-gnome.flatpak
+      - bancha-kde.flatpak
+      - release-assets
       - target
       - .cargo
       - vendor

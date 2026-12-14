@@ -1645,9 +1645,10 @@ dependencies = [
 
 [[package]]
 name = "keepawake-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-io",
+ "event-listener",
  "futures-lite",
  "serde",
  "zbus",
@@ -2412,7 +2413,7 @@ dependencies = [
 
 [[package]]
 name = "bancha"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "keepawake-core",
  "serde",

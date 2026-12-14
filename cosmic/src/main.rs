@@ -4,24 +4,39 @@ use cosmic::iced::platform_specific::shell::wayland::commands::popup::{destroy_p
 use cosmic::iced::{Limits, Subscription, time, window::Id};
 use cosmic::prelude::*;
 use cosmic::widget;
-use keepawake_core::{Kind, OFF, REQUESTED, State, open_app, read_state, set_enabled};
+use keepawake_core::{OFF, PowerState, REQUESTED, open_app, read_power, set_power};
 
 #[derive(Debug, Clone)]
 enum Message {
     Pop,
     Closed(Id),
-    Change(usize, bool),
+    Toggle(bool),
+    Duration(u64),
+    Custom,
+    Minutes(String),
+    ApplyCustom,
+    Back,
     Refresh,
     OpenApp,
     AppOpened(Result<(), String>),
-    Finished(bool, Result<State, String>),
+    Finished(bool, Result<PowerState, String>),
+}
+
+#[derive(Default)]
+enum Page {
+    #[default]
+    Main,
+    Duration,
+    Custom,
 }
 
 #[derive(Default)]
 struct Awake {
     core: cosmic::Core,
     popup: Option<Id>,
-    active: [u8; 2],
+    power: PowerState,
+    page: Page,
+    minutes: String,
     busy: bool,
     known: bool,
     error: Option<String>,
@@ -29,26 +44,34 @@ struct Awake {
 }
 
 impl Awake {
-    fn row<'a>(&'a self, slot: usize, title: &'static str) -> Element<'a, Message> {
-        let control = widget::toggler(self.active[slot] != OFF);
-        let control = if self.busy || !self.known {
-            control
+    fn status(&self) -> String {
+        if !self.known || self.power.0 == OFF {
+            return "PC attivo".into();
+        }
+        let duration = if self.power.3 == 0 {
+            "senza scadenza".into()
         } else {
-            control.on_toggle(move |next| Message::Change(slot, next))
+            let minutes = self.power.3.div_ceil(60);
+            match (minutes / 60, minutes % 60) {
+                (0, m) => format!("{m} min"),
+                (h, 0) => format!("{h} h"),
+                (h, m) => format!("{h} h {m} min"),
+            }
         };
-        widget::settings::item(
-            if self.active[slot] == REQUESTED {
-                if slot == 0 {
-                    "Schermo: non confermato"
-                } else {
-                    "Sospensione: non confermata"
-                }
-            } else {
-                title
-            },
-            control,
-        )
-        .into()
+        if self.power.0 == REQUESTED {
+            format!("PC attivo · non confermato ({duration})")
+        } else {
+            format!("PC attivo · {duration}")
+        }
+    }
+
+    fn custom_seconds(&self) -> Option<u64> {
+        self.minutes
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .filter(|&minutes| (1..=keepawake_core::MAX_POWER_SECONDS / 60).contains(&minutes))
+            .and_then(|minutes| minutes.checked_mul(60))
     }
 }
 
@@ -78,17 +101,48 @@ impl cosmic::Application for Awake {
     fn view(&self) -> Element<'_, Message> {
         self.core
             .applet
-            .icon_button("weather-clear-symbolic")
+            .icon_button_from_handle(widget::icon::from_raster_bytes(
+                include_bytes!("../../packaging/io.github.bigimattia.Bancha.png").as_slice(),
+            ))
             .on_press(Message::Pop)
             .into()
     }
 
     fn view_window(&self, _: Id) -> Element<'_, Message> {
-        let mut content = widget::list_column()
-            .add(widget::text("Bancha"))
-            .add(self.row(0, "Previeni inattività schermo"))
-            .add(self.row(1, "Impedisci sospensione"))
-            .add(widget::button::standard("Apri app").on_press(Message::OpenApp));
+        let content = widget::list_column().add(widget::text("Bancha"));
+        let mut content = match self.page {
+            Page::Main => {
+                let toggle = widget::toggler(self.known && self.power.0 != OFF);
+                let toggle = if self.busy || !self.known {
+                    toggle
+                } else {
+                    toggle.on_toggle(Message::Toggle)
+                };
+                content
+                    .add(widget::settings::item(self.status(), toggle))
+                    .add(widget::button::standard("Apri app").on_press(Message::OpenApp))
+            }
+            Page::Duration => content
+                .add(widget::text("Per quanto tempo?"))
+                .add(widget::button::standard("1 ora").on_press(Message::Duration(3600)))
+                .add(widget::button::standard("Senza scadenza").on_press(Message::Duration(0)))
+                .add(widget::button::standard("Personalizza…").on_press(Message::Custom))
+                .add(widget::button::standard("Annulla").on_press(Message::Back)),
+            Page::Custom => {
+                let enabled = self.custom_seconds().is_some() && self.known && !self.busy;
+                let apply = widget::button::standard("Attiva");
+                let apply = if enabled {
+                    apply.on_press(Message::ApplyCustom)
+                } else {
+                    apply
+                };
+                content
+                    .add(widget::text("Durata in minuti"))
+                    .add(widget::text_input("Es. 90", &self.minutes).on_input(Message::Minutes))
+                    .add(apply)
+                    .add(widget::button::standard("Indietro").on_press(Message::Back))
+            }
+        };
         if let Some(error) = &self.error {
             content = content.add(widget::text(error));
         }
@@ -114,6 +168,7 @@ impl cosmic::Application for Awake {
     fn update(&mut self, message: Message) -> Task<cosmic::Action<Message>> {
         match message {
             Message::Pop => {
+                self.page = Page::Main;
                 if let Some(id) = self.popup.take() {
                     return destroy_popup(id);
                 }
@@ -131,7 +186,7 @@ impl cosmic::Application for Awake {
                         return get_popup(settings);
                     }
                     self.busy = true;
-                    return Task::batch([get_popup(settings), call(false, read_state)]);
+                    return Task::batch([get_popup(settings), call(false, read_power)]);
                 }
             }
             Message::Closed(id) => {
@@ -139,18 +194,39 @@ impl cosmic::Application for Awake {
                     self.popup = None;
                 }
             }
-            Message::Refresh if !self.busy => {
+            Message::Refresh if !self.busy && matches!(self.page, Page::Main) => {
                 self.busy = true;
-                return call(false, read_state);
+                return call(false, read_power);
             }
-            Message::Change(slot, next)
-                if !self.busy && self.known && (self.active[slot] != OFF) != next =>
-            {
+            Message::Toggle(true) if !self.busy && self.known && self.power.0 == OFF => {
+                self.page = Page::Duration;
+            }
+            Message::Toggle(false) if !self.busy && self.known && self.power.0 != OFF => {
                 self.busy = true;
-                return call(true, move || {
-                    let kind = if slot == 0 { Kind::Idle } else { Kind::Suspend };
-                    set_enabled(kind, next)
-                });
+                return call(true, || set_power(false, 0));
+            }
+            Message::Duration(seconds) if !self.busy && self.known => {
+                self.page = Page::Main;
+                self.busy = true;
+                return call(true, move || set_power(true, seconds));
+            }
+            Message::Custom => {
+                self.minutes.clear();
+                self.page = Page::Custom;
+            }
+            Message::Minutes(value) => self.minutes = value,
+            Message::ApplyCustom if !self.busy && self.known => {
+                if let Some(seconds) = self.custom_seconds() {
+                    self.page = Page::Main;
+                    self.busy = true;
+                    return call(true, move || set_power(true, seconds));
+                }
+            }
+            Message::Back => {
+                self.page = match self.page {
+                    Page::Custom => Page::Duration,
+                    _ => Page::Main,
+                };
             }
             Message::OpenApp => {
                 return Task::perform(
@@ -170,9 +246,9 @@ impl cosmic::Application for Awake {
             Message::Finished(write, result) => {
                 self.busy = false;
                 match result {
-                    Ok((idle, suspend)) => {
+                    Ok(power) => {
                         self.known = true;
-                        self.active = [idle, suspend];
+                        self.power = power;
                         // Retain errors from user actions until a successful change.
                         if write || !self.action_error {
                             self.error = None;
@@ -182,7 +258,7 @@ impl cosmic::Application for Awake {
                     Err(error) => {
                         if !write {
                             self.known = false;
-                            self.active = [OFF; 2];
+                            self.power = PowerState::default();
                         }
                         self.error = Some(error);
                         self.action_error = write;
@@ -197,7 +273,7 @@ impl cosmic::Application for Awake {
 
 fn call(
     write: bool,
-    operation: impl FnOnce() -> Result<State, String> + Send + 'static,
+    operation: impl FnOnce() -> Result<PowerState, String> + Send + 'static,
 ) -> Task<cosmic::Action<Message>> {
     Task::perform(
         async move {

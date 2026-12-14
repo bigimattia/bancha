@@ -9,8 +9,7 @@ command: bancha
 appstream-compose: false
 finish-args:
   - --socket=wayland
-  - --socket=fallback-x11
-  - --share=ipc
+  - --env=GDK_BACKEND=wayland
   - --device=dri
 modules:
   - bancha.module.yml

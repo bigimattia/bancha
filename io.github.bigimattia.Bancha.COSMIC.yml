@@ -9,9 +9,11 @@ command: bancha
 appstream-compose: false
 finish-args:
   - --socket=wayland
-  - --socket=fallback-x11
-  - --share=ipc
+  - --env=GDK_BACKEND=wayland
+  - --socket=inherit-wayland-socket
   - --device=dri
+  - --env=BANCHA_LOGIND=1
+  - --system-talk-name=org.freedesktop.login1
 build-options:
   env:
     BANCHA_BUILD_COSMIC: "1"

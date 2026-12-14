@@ -1,0 +1,7 @@
+{
+  "uuid": "bancha@bigimattia.github.io",
+  "name": "Bancha",
+  "description": "Keep your PC active, with an optional timer, from the GNOME panel.",
+  "shell-version": ["48", "49", "50", "51"],
+  "url": "https://github.com/bigimattia/bancha"
+}

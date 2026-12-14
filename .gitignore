@@ -13,3 +13,9 @@ cosmic/.test/
 /flatpak-repo-cosmic/
 /.bancha-build-cache/
 /target-cosmic/
+
+/build-flatpak-gnome/
+/build-flatpak-kde/
+/flatpak-repo-gnome/
+/flatpak-repo-kde/
+/release-assets/
