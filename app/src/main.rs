@@ -1,4 +1,4 @@
-use keepawake_core::{PowerDetails, read_power_details, set_power, set_screen_preference};
+use keepawake_core::{PowerDetails, read_power_details, set_duration_preference, set_power, set_power_remembered, set_screen_preference};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -37,8 +37,20 @@ async fn state() -> Result<State, String> {
 }
 
 #[tauri::command]
-async fn power(enabled: bool, duration_seconds: u64) -> Result<State, String> {
-    in_worker(move || { set_power(enabled, duration_seconds)?; read_power_details() }).await
+async fn power(enabled: bool) -> Result<State, String> {
+    in_worker(move || {
+        if enabled {
+            set_power_remembered()?;
+        } else {
+            set_power(false, 0)?;
+        }
+        read_power_details()
+    }).await
+}
+
+#[tauri::command]
+async fn duration_preference(duration_seconds: u64) -> Result<State, String> {
+    in_worker(move || set_duration_preference(duration_seconds)).await
 }
 
 #[tauri::command]
@@ -48,7 +60,7 @@ async fn screen_preference(keep: bool) -> Result<State, String> {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![state, power, screen_preference])
+        .invoke_handler(tauri::generate_handler![state, power, duration_preference, screen_preference])
         .run(tauri::generate_context!())
         .expect("Impossibile avviare Bancha");
 }

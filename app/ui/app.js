@@ -1,9 +1,8 @@
 const invoke = window.__TAURI__.core.invoke;
-const controls = Object.fromEntries(["screen", "sleep", "duration", "presets", "custom", "minutes", "error", "status",
-  "hour", "forever", "saved-custom", "edit-custom", "cancel-duration", "back-duration"]
-  .map(id => [id, document.getElementById(id)]));
+const controls = Object.fromEntries(["screen", "sleep", "duration", "duration-choice", "custom", "minutes",
+  "error", "status", "saved-custom", "cancel-duration"].map(id => [id, document.getElementById(id)]));
 
-let current = {screen: 0, sleep: 0, keep_screen: true, remaining_seconds: 0, last_duration_seconds: 3600};
+let current = {screen: 0, sleep: 0, keep_screen: true, remaining_seconds: 0, last_duration_seconds: 0};
 let ready = false;
 let busy = false;
 let reading = false;
@@ -22,7 +21,15 @@ function render() {
   controls.screen.checked = current.keep_screen;
   controls.sleep.disabled = !ready || busy || controls.duration.open;
   controls.screen.disabled = !ready || busy || current.sleep === 0;
-  if (controls.duration.open) renderDuration();
+  const picker = controls["duration-choice"];
+  const saved = current.last_duration_seconds;
+  const custom = saved !== 0 && saved !== 3600;
+  controls["saved-custom"].hidden = !custom;
+  controls["saved-custom"].disabled = !custom;
+  controls["saved-custom"].textContent = custom ? `Personalizzata: ${describeDuration(saved)}` : "";
+  picker.disabled = !ready || busy;
+  picker.value = custom ? "saved" : String(saved);
+  controls.minutes.disabled = !ready || busy;
 
   if (busy) controls.status.textContent = "Aggiornamento…";
   else if (!ready) controls.status.textContent = "Servizio non disponibile";
@@ -53,7 +60,6 @@ async function sync() {
       if (!ready) showError("");
       ready = true;
       current = next;
-      if (current.sleep !== 0 && controls.duration.open) controls.duration.close();
       render();
     }
   } catch (error) {
@@ -70,65 +76,33 @@ async function run(command, args) {
   catch (error) { showError(String(error)); }
   finally { busy = false; render(); }
 }
-function renderDuration() {
-  const saved = current.last_duration_seconds;
-  const custom = saved !== 0 && saved !== 3600;
-  controls.hour.setAttribute("aria-pressed", String(saved === 3600));
-  controls.forever.setAttribute("aria-pressed", String(saved === 0));
-  controls["saved-custom"].hidden = !custom;
-  controls["saved-custom"].textContent = custom ? `Personalizzata: ${describeDuration(saved)}` : "";
-  for (const key of ["hour", "forever", "saved-custom", "edit-custom", "minutes"]) {
-    controls[key].disabled = !ready || busy || current.sleep !== 0;
+controls["duration-choice"].addEventListener("change", ({target}) => {
+  if (!ready || busy) { render(); return; }
+  if (target.value === "custom") {
+    const saved = current.last_duration_seconds;
+    controls.minutes.value = saved > 0 ? Math.ceil(saved / 60) : 60;
+    controls.duration.showModal();
+    render();
+    controls.minutes.focus();
+  } else if (target.value === "0" || target.value === "3600") {
+    return run("duration_preference", {durationSeconds: Number(target.value)});
   }
-}
-
-function showDuration() {
-  controls.custom.hidden = true;
-  controls.presets.hidden = false;
-  controls.duration.setAttribute("aria-labelledby", "duration-title");
-  controls.duration.showModal();
-  render();
-  const saved = current.last_duration_seconds;
-  controls[saved === 0 ? "forever" : saved === 3600 ? "hour" : "saved-custom"].focus();
-}
-
-function activate(seconds) {
-  if (!controls.duration.open || busy || !ready || current.sleep !== 0) return;
-  controls.duration.close();
-  return run("power", {enabled: true, durationSeconds: seconds});
-}
-
-controls.hour.addEventListener("click", () => activate(3600));
-controls.forever.addEventListener("click", () => activate(0));
-controls["saved-custom"].addEventListener("click", () => activate(current.last_duration_seconds));
+});
 controls["cancel-duration"].addEventListener("click", () => controls.duration.close());
-controls["edit-custom"].addEventListener("click", () => {
-  const saved = current.last_duration_seconds;
-  controls.minutes.value = saved > 0 ? Math.ceil(saved / 60) : 60;
-  controls.presets.hidden = true;
-  controls.custom.hidden = false;
-  controls.duration.setAttribute("aria-labelledby", "custom-title");
-  controls.minutes.focus();
-});
-controls["back-duration"].addEventListener("click", () => {
-  controls.custom.hidden = true;
-  controls.presets.hidden = false;
-  controls.duration.setAttribute("aria-labelledby", "duration-title");
-  controls["edit-custom"].focus();
-});
 controls.duration.addEventListener("close", () => {
   render();
-  controls.sleep.focus();
+  controls["duration-choice"].focus();
 });
 controls.custom.addEventListener("submit", (event) => {
   event.preventDefault();
   const minutes = Number(controls.minutes.value);
-  if (Number.isInteger(minutes) && minutes >= 1 && minutes <= 10080) return activate(minutes * 60);
+  if (!controls.duration.open || busy || !ready || !Number.isInteger(minutes) || minutes < 1 || minutes > 10080) return;
+  controls.duration.close();
+  return run("duration_preference", {durationSeconds: minutes * 60});
 });
 controls.sleep.addEventListener("change", ({target}) => {
   if (!ready || busy || controls.duration.open) { render(); return; }
-  if (target.checked && current.sleep === 0) showDuration();
-  else if (!target.checked && current.sleep > 0) return run("power", {enabled: false, durationSeconds: 0});
+  if (target.checked !== (current.sleep > 0)) return run("power", {enabled: target.checked});
 });
 controls.screen.addEventListener("change", ({target}) => {
   if (current.sleep === 0) { render(); return; }

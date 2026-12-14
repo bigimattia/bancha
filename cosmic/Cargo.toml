@@ -1,6 +1,6 @@
 [package]
 name = "bancha-cosmic"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 license = "MIT"
 rust-version = "1.93"
@@ -14,3 +14,12 @@ tokio = { version = "1", features = ["rt"] }
 git = "https://github.com/pop-os/libcosmic"
 default-features = false
 features = ["applet", "applet-token"]
+
+# The panel applet is not a hot compute path. Avoid LLVM -O3 on its large
+# dependency graph; leave the applet crate and Tauri build on normal release.
+[profile.release.package."*"]
+opt-level = 1
+
+# Preserve Cargo's fast default for build scripts and proc macros.
+[profile.release.build-override]
+opt-level = 0

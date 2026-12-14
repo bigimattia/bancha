@@ -42,8 +42,7 @@ dialog::backdrop { background: rgb(0 0 0 / 55%); }
 
 [hidden] { display: none !important; }
 input:not([type="checkbox"])::before { content: none; }
-.duration-options { display: grid; gap: .45rem; }
-.duration-options button { text-align: left; }
-.duration-options button[aria-pressed]::before { content: "✓"; visibility: hidden; margin-right: .55rem; }
-.duration-options button[aria-pressed="true"]::before { visibility: visible; color: var(--accent); }
+select { color: var(--ink); background: var(--card); font: inherit; border: 1px solid var(--line); border-radius: 9px; padding: 8px; max-width: 56%; }
+select:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+select:disabled { opacity: .50; }
 dialog h2 { margin: 0 0 .75rem; font-size: 1.1rem; }

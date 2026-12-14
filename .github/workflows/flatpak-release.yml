@@ -3,12 +3,8 @@ name: Build and release Flatpaks
 on:
   workflow_dispatch:
     inputs:
-      reuse_run_id:
-        description: Optional previous build run ID; rebuild failed or changed editions only
-        type: string
-        default: ''
       promote_run_id:
-        description: Completed run with all four verified Flatpaks; never build in this mode
+        description: Reuse the verified universal artifact from a successful run of this exact commit
         type: string
         default: ''
       publish:
@@ -24,57 +20,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  plan:
-    name: Decide which Flatpaks to rebuild
-    if: github.event.repository.private
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      build: ${{ steps.plan.outputs.build }}
-      reused: ${{ steps.plan.outputs.reused }}
-    steps:
-      - name: Check out source and its history
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-
-      - name: Test bundle recovery logic
-        run: python3 tests/test_flatpak_recovery.py
-
-      - name: Plan build matrix
-        id: plan
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REUSE_RUN_ID: ${{ inputs.reuse_run_id }}
-          PROMOTE_RUN_ID: ${{ inputs.promote_run_id }}
-        run: python3 .github/scripts/flatpak-recovery.py plan
-
   build:
-    name: Build ${{ matrix.variant }} x86_64
-    needs: plan
-    if: needs.plan.outputs.build != '[]'
+    name: Build and verify the universal x86_64 Flatpak
+    if: github.event.repository.private && inputs.promote_run_id == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 50
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: ${{ fromJSON(needs.plan.outputs.build) }}
     steps:
       - name: Check out source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
 
-      - name: Reclaim disk space for the COSMIC SDK and Rust build
-        if: matrix.variant == 'cosmic'
+      - name: Free disk space for the COSMIC SDK and Rust build
         run: |
           set -euo pipefail
           df -h "$GITHUB_WORKSPACE"
-          # These preinstalled SDKs are not used by Bancha. Only touch this hosted runner.
           sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
           df -h "$GITHUB_WORKSPACE"
 
@@ -87,7 +47,6 @@ jobs:
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
       - name: Test core, D-Bus service and UI
-        if: matrix.variant == 'standard'
         run: |
           cargo test --locked -p keepawake-core
           RESTA_TEST_SESSION_BUS=1 dbus-run-session -- \
@@ -97,26 +56,20 @@ jobs:
           node --input-type=module --check < gnome/extension.js
           sh gnome/test-setup.sh
           sh kde/test-setup.sh
+          python3 tests/test_universal_setup.py
 
       - name: Build and verify the Flatpak
-        env:
-          VARIANT: ${{ matrix.variant }}
         run: |
           set -euo pipefail
           version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' app/tauri.conf.json)
           bundle=bancha.flatpak
           asset="bancha-${version}-x86_64.flatpak"
-          args=(--bundle-only)
-          case "$VARIANT" in
-            standard) ;;
-            cosmic|gnome|kde)
-              args+=("--$VARIANT")
-              bundle="bancha-$VARIANT.flatpak"
-              asset="bancha-$VARIANT-${version}-x86_64.flatpak"
-              ;;
-            *) exit 2 ;;
-          esac
-          dbus-run-session -- ./package-flatpak.sh "${args[@]}"
+          start=$SECONDS
+          dbus-run-session -- ./package-flatpak.sh --bundle-only 2>&1 | tee "$RUNNER_TEMP/bancha-build.log"
+          {
+            echo "Universal package (SDK, vendoring, compile, export): $((SECONDS - start))s"
+            sed -n '/^COSMIC Cargo build: [0-9][0-9]*s$/p' "$RUNNER_TEMP/bancha-build.log"
+          } >> "$GITHUB_STEP_SUMMARY"
 
           verify=$(mktemp -d)
           trap 'rm -rf "$verify"' EXIT
@@ -126,107 +79,81 @@ jobs:
           ref=app/io.github.bigimattia.Bancha/x86_64/stable
           [[ "$(ostree --repo="$verify" refs)" == "$ref" ]]
           files=$(ostree --repo="$verify" ls -R "$ref" /files/bin)
-          for program in bancha bancha-cli; do
+          for program in bancha bancha-cli bancha-cosmic; do
             grep -qE "^-.*[[:space:]]/files/bin/$program$" <<< "$files"
           done
           icon=/files/share/icons/hicolor/128x128/apps/io.github.bigimattia.Bancha.png
           ostree --repo="$verify" cat "$ref" "$icon" | cmp - packaging/io.github.bigimattia.Bancha.png
           desktop=$(ostree --repo="$verify" ls -R "$ref" /files/share/applications)
-          applet_bin='[[:space:]]/files/bin/bancha-cosmic$'
-          applet_desktop='[[:space:]]/files/share/applications/io[.]github[.]bigimattia[.]Bancha[.]Applet[.]desktop$'
-          if [[ "$VARIANT" == cosmic ]]; then
-            grep -qE "^-.*$applet_bin" <<< "$files"
-            grep -qE "^-.*$applet_desktop" <<< "$desktop"
-            ostree --repo="$verify" cat "$ref" /files/share/applications/io.github.bigimattia.Bancha.Applet.desktop |
-              grep -Fxq 'X-CosmicApplet=true'
-            metadata=$(ostree --repo="$verify" cat "$ref" /metadata)
-            grep -Eq '^sockets=([^;]*;)*wayland(;|$)' <<< "$metadata"
-            if grep -Fq 'inherit-wayland-socket' <<< "$metadata"; then
-              echo "The inherited socket belongs only in the host applet launcher." >&2; exit 1
-            fi
-            grep -Fxq 'org.freedesktop.login1=talk' <<< "$metadata"
-            grep -Fxq 'BANCHA_LOGIND=1' <<< "$metadata"
-          elif grep -qE "$applet_bin" <<< "$files" || grep -qE "$applet_desktop" <<< "$desktop"; then
-            echo "Only the COSMIC Flatpak should include its applet." >&2
+          grep -qE '^-.*[[:space:]]/files/share/applications/io[.]github[.]bigimattia[.]Bancha[.]Applet[.]desktop$' <<< "$desktop"
+          ostree --repo="$verify" cat "$ref" /files/share/applications/io.github.bigimattia.Bancha.Applet.desktop |
+            grep -Fxq 'X-CosmicApplet=true'
+          metadata=$(ostree --repo="$verify" cat "$ref" /metadata)
+          grep -Eq '^sockets=([^;]*;)*wayland(;|$)' <<< "$metadata"
+          if grep -Fq 'inherit-wayland-socket' <<< "$metadata" || grep -q '^BANCHA_LOGIND=' <<< "$metadata"; then
+            echo "The inherited socket belongs only in the host launcher; logind selection is per session." >&2
             exit 1
           fi
+          grep -Fxq 'org.freedesktop.login1=talk' <<< "$metadata"
 
           check_file() { ostree --repo="$verify" cat "$ref" "$1" | cmp - "$2"; }
-          payload=$(ostree --repo="$verify" ls -R "$ref" /files/share)
-          if [[ "$VARIANT" == gnome ]]; then
-            check_file /files/share/bancha/gnome/extension.js gnome/extension.js
-            check_file /files/share/bancha/gnome/metadata.json gnome/metadata.json
-            check_file /files/share/bancha/gnome/icon.png packaging/io.github.bigimattia.Bancha.png
-          elif grep -qF '/files/share/bancha/gnome' <<< "$payload"; then
-            echo "Unexpected GNOME extension." >&2; exit 1
-          fi
-          if [[ "$VARIANT" == kde ]]; then
-            check_file /files/share/bancha/kde/widget/metadata.json kde/widget/metadata.json
-            check_file /files/share/bancha/kde/widget/contents/ui/main.qml kde/widget/contents/ui/main.qml
-            check_file /files/share/bancha/kde/widget/contents/images/bancha.png packaging/io.github.bigimattia.Bancha.png
-          elif grep -qF '/files/share/bancha/kde' <<< "$payload"; then
-            echo "Unexpected KDE widget." >&2; exit 1
-          fi
+          check_file /files/share/bancha/gnome/extension.js gnome/extension.js
+          check_file /files/share/bancha/gnome/metadata.json gnome/metadata.json
+          check_file /files/share/bancha/gnome/icon.png packaging/io.github.bigimattia.Bancha.png
+          check_file /files/share/bancha/kde/widget/metadata.json kde/widget/metadata.json
+          check_file /files/share/bancha/kde/widget/contents/ui/main.qml kde/widget/contents/ui/main.qml
+          check_file /files/share/bancha/kde/widget/contents/images/bancha.png packaging/io.github.bigimattia.Bancha.png
+          check_file /files/share/bancha/setup/cosmic.sh bancha-cosmic-setup.sh
+          check_file /files/share/bancha/setup/gnome.sh gnome/bancha-gnome-setup.sh
+          check_file /files/share/bancha/setup/kde.sh kde/bancha-kde-setup.sh
+          check_file /files/share/bancha/setup/bancha-setup.sh bancha-setup.sh
+
           mkdir release-assets
           mv "$bundle" "release-assets/$asset"
-          assets=("$asset")
-          if [[ "$VARIANT" != standard ]]; then
-            setup="bancha-$VARIANT-setup.sh"
-            source="$setup"
-            if [[ "$VARIANT" != cosmic ]]; then source="$VARIANT/$setup"; fi
-            install -m644 "$source" "release-assets/$setup"
-            assets+=("$setup")
-          fi
-          (cd release-assets; for name in "${assets[@]}"; do sha256sum "$name" > "$name.sha256"; done)
+          install -m644 bancha-setup.sh release-assets/bancha-setup.sh
+          (cd release-assets; for name in "$asset" bancha-setup.sh; do sha256sum "$name" > "$name.sha256"; done)
 
-      - name: Upload bundle and SHA-256 checksum
+      - name: Upload the verified bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: flatpak-${{ matrix.variant }}
+          name: bancha-universal
           path: release-assets/
           if-no-files-found: error
           compression-level: 0
 
-  assemble:
-    name: Assemble and verify all four Flatpaks
-    needs: [plan, build]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+  promote:
+    name: Validate the existing verified artifact
+    if: github.event.repository.private && inputs.promote_run_id != ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 5
     permissions:
       contents: read
       actions: read
     steps:
-      - name: Check out source
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-          fetch-depth: ${{ inputs.promote_run_id != '' && '0' || '1' }}
-
-      - name: Download and verify fresh, reused or promoted bundles
+      - name: Check artifact provenance
         env:
           GH_TOKEN: ${{ github.token }}
-          REUSED: ${{ needs.plan.outputs.reused }}
-          PROMOTE_RUN_ID: ${{ inputs.promote_run_id }}
-        run: python3 .github/scripts/flatpak-recovery.py assemble
-
-      - name: Upload the complete verified set
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: bancha-flatpaks
-          path: release-assets/
-          if-no-files-found: error
-          compression-level: 0
+          RUN_ID: ${{ inputs.promote_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e \
+            --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" \
+            '.head_sha == $sha and .head_repository.full_name == $repo and
+             .path == ".github/workflows/flatpak-release.yml" and .event == "workflow_dispatch" and
+             .status == "completed" and .conclusion == "success"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?name=bancha-universal" |
+            jq -e '[.artifacts[] | select(.name == "bancha-universal" and (.expired | not))] | length == 1' >/dev/null
 
   release:
-    name: Publish verified Flatpaks and desktop setup scripts
-    needs: assemble
-    # A promotion intentionally skips the build matrix.
-    if: ${{ !cancelled() && needs.assemble.result == 'success' && inputs.publish && github.event.repository.private && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    name: Publish the verified universal Flatpak
+    needs: [build, promote]
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.promote.result == 'success') && inputs.publish && github.event.repository.private && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
+      actions: read
     steps:
       - name: Check out the release version
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -235,11 +162,13 @@ jobs:
           sparse-checkout: app/tauri.conf.json
           sparse-checkout-cone-mode: false
 
-      - name: Download the complete verified set
+      - name: Download the verified artifact
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: bancha-flatpaks
+          name: bancha-universal
           path: release-assets
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.promote_run_id || github.run_id }}
 
       - name: Stage and publish one GitHub Release
         env:
@@ -249,10 +178,7 @@ jobs:
           version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' app/tauri.conf.json)
           tag="v$version"
           cd release-assets
-          deliverables=("bancha-${version}-x86_64.flatpak")
-          for variant in cosmic gnome kde; do
-            deliverables+=("bancha-$variant-${version}-x86_64.flatpak" "bancha-$variant-setup.sh")
-          done
+          deliverables=("bancha-${version}-x86_64.flatpak" bancha-setup.sh)
           assets=()
           for name in "${deliverables[@]}"; do
             [[ -s "$name" && -s "$name.sha256" ]]
@@ -280,7 +206,7 @@ jobs:
           draft_id=$(gh api --method POST "$repo/releases" \
             -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -F draft=true \
             -f name="Bancha $version" \
-            -f body="Quattro Flatpak Linux x86_64: standard, COSMIC, GNOME e KDE Plasma. Hanno lo stesso ID: installane uno. Ogni integrazione ha uno script di registrazione utente; bundle e script hanno checksum SHA-256." \
+            -f body="Un unico Flatpak Linux x86_64 con GUI, CLI e integrazioni COSMIC, GNOME e KDE Plasma. Esegui sh bancha-setup.sh --install ./bancha-${version}-x86_64.flatpak per installare e registrare il pannello del desktop in uso. Bundle e script hanno checksum SHA-256." \
             --jq .id)
           release="$repo/releases/$draft_id"
           # If staging fails, remove only the draft we created, never a published release.

@@ -4,7 +4,7 @@ use cosmic::iced::platform_specific::shell::wayland::commands::popup::{destroy_p
 use cosmic::iced::{Limits, Subscription, time, window::Id};
 use cosmic::prelude::*;
 use cosmic::widget;
-use keepawake_core::{DEFAULT_POWER_SECONDS, OFF, PowerDetails, REQUESTED, open_app, read_power_details, set_power};
+use keepawake_core::{OFF, PowerDetails, REQUESTED, open_app, read_power_details, set_power};
 
 #[derive(Debug, Clone)]
 enum Message {
@@ -129,11 +129,11 @@ impl cosmic::Application for Awake {
                 };
                 let mut options = content
                     .add(widget::text("Per quanto tempo?"))
-                    .add(widget::button::standard(mark(DEFAULT_POWER_SECONDS, "1 ora"))
-                        .on_press(Message::Duration(DEFAULT_POWER_SECONDS)))
+                    .add(widget::button::standard(mark("1 ora"))
+                        .on_press(Message::Duration(3600)))
                     .add(widget::button::standard(mark(0, "Senza scadenza"))
                         .on_press(Message::Duration(0)));
-                if previous != 0 && previous != DEFAULT_POWER_SECONDS {
+                if previous != 0 && previous != 3600 {
                     options = options.add(
                         widget::button::standard(format!("✓ Personalizzata: {}", duration_label(previous)))
                             .on_press(Message::Duration(previous)),

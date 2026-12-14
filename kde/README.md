@@ -1,15 +1,15 @@
 # Bancha · Widget KDE Plasma 6
 
-L’edizione KDE include GUI, CLI e il pacchetto del widget. Plasma carica i widget dal
+Il Flatpak unico include GUI, CLI e il pacchetto del widget. Plasma carica i widget dal
 profilo utente, fuori dalla sandbox Flatpak; per registrarlo usa lo script di setup
 della stessa release. Servono Plasma 6, il modulo Plasma5Support, `kpackagetool6` e
 `gdbus`, disponibili come pacchetti della distribuzione.
 
 ```sh
-sh bancha-kde-setup.sh --install ./bancha-kde-VERSION-x86_64.flatpak
+sh bancha-setup.sh --install ./bancha-0.3.2-x86_64.flatpak
 ```
 
-Per registrare un bundle KDE già installato, usa `sh bancha-kde-setup.sh`. Se Bancha
+Per registrare un bundle già installato, usa `sh bancha-setup.sh`. Se Bancha
 è installato sia per l’utente sia per il sistema, aggiungi `--user` o `--system`.
 Non avviare lo script con `sudo`: la registrazione è sempre per l’utente corrente.
 Poi apri **Modalità modifica → Aggiungi oggetti → Bancha**. Il widget legge lo

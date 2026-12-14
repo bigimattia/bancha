@@ -15,30 +15,25 @@ build-commands:
   # A raster icon avoids relying on the host's sandboxed SVG loader.
   - install -Dm644 packaging/io.github.bigimattia.Bancha.png /app/share/icons/hicolor/128x128/apps/io.github.bigimattia.Bancha.png
   - install -Dm644 packaging/io.github.bigimattia.Bancha.Control.service /app/share/dbus-1/services/io.github.bigimattia.Bancha.Control.service
+  # Keep the SDK runner's peak disk usage low. Measure the two Cargo builds separately.
+  - rm -rf target
   - |
     set -eu
-    if [ "${BANCHA_BUILD_COSMIC:-0}" = 1 ]; then
-      # GUI and CLI are already installed; their Cargo intermediates are disposable.
-      rm -rf target
-      cargo --config .bancha-build-cache/cosmic.toml build --manifest-path cosmic/Cargo.toml --release --frozen --target-dir target-cosmic
-      install -Dm755 target-cosmic/release/bancha-cosmic /app/bin/bancha-cosmic
-      install -Dm644 cosmic/io.github.bigimattia.Bancha.Applet.desktop /app/share/applications/io.github.bigimattia.Bancha.Applet.desktop
-    fi
-  - |
-    set -eu
-    icon=packaging/io.github.bigimattia.Bancha.png
-    case "${BANCHA_DESKTOP:-}" in
-      gnome)
-        install -Dm644 gnome/extension.js /app/share/bancha/gnome/extension.js
-        install -Dm644 gnome/metadata.json /app/share/bancha/gnome/metadata.json
-        install -Dm644 "$icon" /app/share/bancha/gnome/icon.png
-        ;;
-      kde)
-        install -Dm644 kde/widget/metadata.json /app/share/bancha/kde/widget/metadata.json
-        install -Dm644 kde/widget/contents/ui/main.qml /app/share/bancha/kde/widget/contents/ui/main.qml
-        install -Dm644 "$icon" /app/share/bancha/kde/widget/contents/images/bancha.png
-        ;;
-    esac
+    start=$(date +%s)
+    cargo --config .bancha-build-cache/cosmic.toml build --manifest-path cosmic/Cargo.toml --release --frozen --target-dir target-cosmic
+    echo "COSMIC Cargo build: $(($(date +%s) - start))s"
+  - install -Dm755 target-cosmic/release/bancha-cosmic /app/bin/bancha-cosmic
+  - install -Dm644 cosmic/io.github.bigimattia.Bancha.Applet.desktop /app/share/applications/io.github.bigimattia.Bancha.Applet.desktop
+  - install -Dm644 gnome/extension.js /app/share/bancha/gnome/extension.js
+  - install -Dm644 gnome/metadata.json /app/share/bancha/gnome/metadata.json
+  - install -Dm644 packaging/io.github.bigimattia.Bancha.png /app/share/bancha/gnome/icon.png
+  - install -Dm644 kde/widget/metadata.json /app/share/bancha/kde/widget/metadata.json
+  - install -Dm644 kde/widget/contents/ui/main.qml /app/share/bancha/kde/widget/contents/ui/main.qml
+  - install -Dm644 packaging/io.github.bigimattia.Bancha.png /app/share/bancha/kde/widget/contents/images/bancha.png
+  - install -Dm644 bancha-cosmic-setup.sh /app/share/bancha/setup/cosmic.sh
+  - install -Dm644 gnome/bancha-gnome-setup.sh /app/share/bancha/setup/gnome.sh
+  - install -Dm644 kde/bancha-kde-setup.sh /app/share/bancha/setup/kde.sh
+  - install -Dm644 bancha-setup.sh /app/share/bancha/setup/bancha-setup.sh
 sources:
   - type: dir
     path: .

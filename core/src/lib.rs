@@ -21,9 +21,9 @@ pub const ACTIVE: u8 = 1;
 pub const REQUESTED: u8 = 2;
 /// Suspend status, screen status, saved screen preference, remaining seconds.
 pub type PowerState = (u8, u8, bool, u64);
-/// The original D-Bus tuple plus the last successfully selected duration.
+/// The original D-Bus tuple plus the saved duration for the next activation.
 pub type PowerDetails = (u8, u8, bool, u64, u64);
-pub const DEFAULT_POWER_SECONDS: u64 = 3600;
+pub const DEFAULT_POWER_SECONDS: u64 = 0;
 pub const MAX_POWER_SECONDS: u64 = 7 * 24 * 60 * 60;
 static SERIAL: AtomicU64 = AtomicU64::new(0);
 
@@ -54,6 +54,14 @@ enum Guard {
 }
 pub struct Inhibitor(Guard);
 
+fn use_logind(override_value: Option<&str>, desktop: &str) -> bool {
+    match override_value {
+        Some("1") => true,
+        Some(_) => false,
+        None => desktop.split(':').any(|name| name.eq_ignore_ascii_case("COSMIC")),
+    }
+}
+
 impl Inhibitor {
     fn status(&self) -> u8 {
         match &self.0 {
@@ -63,7 +71,12 @@ impl Inhibitor {
     }
 
     async fn acquire(kind: Kind) -> Result<Self, String> {
-        if kind == Kind::Suspend && std::env::var("BANCHA_LOGIND").as_deref() == Ok("1") {
+        if kind == Kind::Suspend
+            && use_logind(
+                std::env::var("BANCHA_LOGIND").ok().as_deref(),
+                &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
+            )
+        {
             return acquire_logind()
                 .await
                 .map(|fd| Self(Guard::Logind(fd)))
@@ -365,6 +378,15 @@ impl Control {
         self.toggle_power(self.last_duration).await
     }
 
+    async fn set_duration_preference(&mut self, seconds: u64) -> fdo::Result<PowerDetails> {
+        if seconds > MAX_POWER_SECONDS {
+            return Err(fdo::Error::InvalidArgs("Durata massima: 7 giorni".into()));
+        }
+        self.remember_duration(seconds)
+            .map_err(|error| fdo::Error::Failed(format!("Impossibile salvare la durata: {error}")))?;
+        Ok(self.power_state_details())
+    }
+
     async fn set_screen_preference(&mut self, keep: bool) -> fdo::Result<PowerState> {
         self.expire().await;
         if self.keep_screen != keep {
@@ -444,12 +466,24 @@ pub fn set_power(enabled: bool, duration_seconds: u64) -> Result<PowerState, Str
 pub fn toggle_power(duration_seconds: u64) -> Result<PowerState, String> {
     call("TogglePower", &(duration_seconds,))
 }
+pub fn set_duration_preference(seconds: u64) -> Result<PowerDetails, String> {
+    call("SetDurationPreference", &(seconds,))
+}
 pub fn set_screen_preference(keep: bool) -> Result<PowerState, String> {
     call("SetScreenPreference", &(keep,))
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_cosmic_defaults_to_logind() {
+        assert!(super::use_logind(None, "pop:COSMIC"));
+        assert!(!super::use_logind(None, "NotCOSMIC:GNOME"));
+        assert!(!super::use_logind(None, "KDE"));
+        assert!(!super::use_logind(Some("0"), "COSMIC"));
+        assert!(super::use_logind(Some("1"), "GNOME"));
+    }
+
     use super::*;
     use std::fs::File;
     use std::os::fd::OwnedFd as StdFd;

@@ -11,5 +11,6 @@ finish-args:
   - --socket=wayland
   - --env=GDK_BACKEND=wayland
   - --device=dri
+  - --system-talk-name=org.freedesktop.login1
 modules:
   - bancha.module.yml

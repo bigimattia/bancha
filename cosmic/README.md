@@ -3,19 +3,19 @@ Applet nativa opzionale per il pannello COSMIC, con l’icona Bancha e un solo i
 
 ## Registrazione del Flatpak, senza ricompilare
 
-Scarica `bancha-cosmic-setup.sh` dalla release ed eseguilo dal terminale della tua sessione COSMIC:
+Scarica `bancha-setup.sh` dalla release ed eseguilo dal terminale della tua sessione COSMIC:
 
 ```sh
-sh bancha-cosmic-setup.sh --install ./bancha-cosmic-0.3.1-x86_64.flatpak
+sh bancha-setup.sh --install ./bancha-0.3.2-x86_64.flatpak
 ```
 
 Se il bundle è già installato, non serve `--install`. Su Flatpak che filtrano `X-CosmicApplet`, lo script registra un launcher utente che riusa il binario nel Flatpak e il socket Wayland assegnato dal pannello. Non richiede sudo e non scrive negli export di Flatpak. Riconosce il launcher manuale suggerito in precedenza e lo lascia intatto.
 
-Aggiungi **Bancha** in Impostazioni COSMIC → Desktop → Pannello → Applet. Per annullare, rimuovilo dal pannello e lancia `sh bancha-cosmic-setup.sh --unregister`; lo script non elimina file creati a mano né disinstalla Bancha.
+Aggiungi **Bancha** in Impostazioni COSMIC → Desktop → Pannello → Applet. Per annullare, rimuovilo dal pannello e lancia `sh "$(flatpak info --show-location io.github.bigimattia.Bancha)/files/share/bancha/setup/cosmic.sh" --unregister`; lo script non elimina file creati a mano né disinstalla Bancha.
 
 ## Alternativa: installazione nativa
 
-Normalmente basta il bundle Flatpak COSMIC della release. Usa questi passaggi solo se il tuo Flatpak non esporta le chiavi COSMIC. Puoi usare l’edizione standard come app principale.
+Normalmente bastano il Flatpak unico e il setup utente. Usa questi passaggi solo se preferisci compilare e installare l’applet sul sistema ospite.
 Installa prima l’app Flatpak `io.github.bigimattia.Bancha`. Su una sessione COSMIC servono Rust stabile recente (almeno 1.93), Cargo, Python 3 e le dipendenze di compilazione Linux per [libcosmic](https://github.com/pop-os/libcosmic#building). Su openSUSE i pacchetti di sviluppo corrispondenti a Wayland, xkbcommon, udev e GBM sono normalmente disponibili con suffisso `-devel`.
 
 Esegui `./install.sh` da questa cartella, poi aggiungi **Bancha** in **Impostazioni COSMIC → Desktop → Pannello → Applet**. Se l’elenco non si aggiorna, esci e rientra nella sessione. L’installazione è limitata al tuo utente e non richiede sudo. Questa installazione nativa fornisce il proprio file desktop e non modifica gli export Flatpak. Non installarla insieme all’applet Flatpak se quest’ultima è già visibile nel pannello.
