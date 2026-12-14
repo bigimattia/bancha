@@ -221,7 +221,8 @@ jobs:
   release:
     name: Publish verified Flatpaks and desktop setup scripts
     needs: assemble
-    if: inputs.publish && github.event.repository.private && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    # A promotion intentionally skips the build matrix.
+    if: ${{ !cancelled() && needs.assemble.result == 'success' && inputs.publish && github.event.repository.private && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
