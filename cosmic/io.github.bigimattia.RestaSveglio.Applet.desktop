@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Bancha
+Comment=Controlla l’inattività dello schermo e la sospensione
+Exec=keepawake-cosmic
+Icon=weather-clear-symbolic
+Terminal=false
+NoDisplay=true
+X-CosmicApplet=true

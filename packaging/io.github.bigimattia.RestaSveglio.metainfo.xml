@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.bigimattia.RestaSveglio</id>
+  <name>Bancha</name>
+  <summary>Keep the screen awake or prevent system suspend</summary>
+  <summary xml:lang="it">Mantieni acceso lo schermo o impedisci la sospensione</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>Request independent idle and suspend inhibitors from the desktop portal. A Tauri window, a command-line client and an optional COSMIC panel applet control the same session service.</p>
+    <p xml:lang="it">Chiedi al portale del desktop di mantenere acceso lo schermo o impedire la sospensione. La finestra Tauri, il terminale e l’applet COSMIC opzionale controllano lo stesso servizio.</p>
+  </description>
+  <launchable type="desktop-id">io.github.bigimattia.RestaSveglio.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.1" date="2026-12-14">
+      <description><p>Renamed to Bancha, inspired by Japanese everyday tea.</p></description>
+    </release>
+    <release version="0.1.0" date="2026-12-14"/>
+  </releases>
+</component>

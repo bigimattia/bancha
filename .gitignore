@@ -1,0 +1,11 @@
+/target/
+/vendor/
+/.cargo/config.toml
+/build-flatpak/
+/.flatpak-builder/
+cosmic/target/
+
+/flatpak-repo/
+/*.flatpak
+
+cosmic/.test/

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Bancha</title>
+  <rect x="4" y="4" width="120" height="120" rx="29" fill="#263e22"/>
+  <path d="M37 54h54l-5 30c-1 9-9 16-18 16h-8c-9 0-17-7-18-16z" fill="#d0edac"/>
+  <ellipse cx="64" cy="54" rx="27" ry="7" fill="#e1f3c9"/>
+  <ellipse cx="64" cy="54" rx="20" ry="4" fill="#789c47"/>
+  <path d="M59 44c-3-10 5-19 18-21-1 11-7 18-18 21z" fill="#f3bf6b"/>
+  <path d="M37 105h54" stroke="#f3bf6b" stroke-width="4" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Bancha
+Comment=Mantieni lo schermo acceso o impedisci la sospensione automatica
+Exec=resta-sveglio
+Icon=io.github.bigimattia.RestaSveglio
+Terminal=false
+Categories=Utility;

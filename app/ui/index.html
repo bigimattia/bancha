@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bancha</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <span class="mark" aria-hidden="true">🍵</span>
+      <div><h1>Bancha</h1><p>Decidi quando il PC può andare a riposo.</p></div>
+    </header>
+    <section aria-label="Inibizioni">
+      <label class="row">
+        <span><strong>Schermo attivo</strong><small>Evita lo spegnimento o il blocco per inattività.</small></span>
+        <input id="screen" type="checkbox" role="switch" aria-label="Schermo attivo" disabled>
+      </label>
+      <label class="row">
+        <span><strong>PC attivo</strong><small>Impedisce la sospensione automatica.</small></span>
+        <input id="sleep" type="checkbox" role="switch" aria-label="PC attivo" disabled>
+      </label>
+    </section>
+    <footer>
+      <p class="status" id="status" role="status">Connessione al servizio…</p>
+      <button id="stop" type="button" disabled>Disattiva tutto</button>
+    </footer>
+    <p class="hint">Le impostazioni durano fino alla disattivazione o alla fine della sessione, anche se chiudi questa finestra.</p>
+    <p id="error" class="error" role="alert" hidden></p>
+  </main>
+</body>
+</html>

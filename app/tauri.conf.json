@@ -1,0 +1,18 @@
+{
+  "productName": "Bancha",
+  "version": "0.1.1",
+  "identifier": "io.github.bigimattia.RestaSveglio",
+  "build": { "frontendDist": "./ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{
+      "label": "main", "title": "Bancha",
+      "width": 550, "height": 470, "minWidth": 375, "minHeight": 420
+    }],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost",
+      "capabilities": []
+    }
+  },
+  "bundle": { "active": false }
+}

@@ -1,0 +1,31 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f7f5ef; --card: #fffdf8; --ink: #272820; --dim: #55594f;
+  --line: #dedfd3; --accent: #40691f; --knob: #fff; --switch: #676d5e; --error: #9c3d26;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #181c17; --card: #232820; --ink: #f5f4e8; --dim: #bdc4b1;
+    --line: #424a3c; --accent: #b7dc8e; --knob: #22281c; --switch: #a7afa0; --error: #ffad95; }
+}
+* { box-sizing: border-box }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, sans-serif }
+main { max-width: 660px; margin: auto; padding: 28px clamp(18px, 5vw, 36px) }
+header { display: flex; align-items: center; gap: 16px; margin-bottom: 24px }
+.mark { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 16px; font-size: 24px; background: var(--card); border: 1px solid var(--line); flex: none }
+h1, p { margin: 0 }
+h1 { font-size: 24px; letter-spacing: -.025em }
+header p, small, .hint, .status { color: var(--dim) }
+section { border: 1px solid var(--line); background: var(--card); border-radius: 16px; overflow: hidden }
+.row { display: flex; align-items: center; gap: 14px; justify-content: space-between; padding: 17px 16px }
+.row + .row { border-top: 1px solid var(--line) }
+small { display: block; margin-top: 3px; font-size: 13px }
+input { appearance: none; flex: none; width: 42px; height: 24px; background: var(--switch); border-radius: 100px; margin: 0; position: relative; cursor: pointer }
+input::before { content: ''; position: absolute; width: 16px; height: 16px; inset: 4px auto auto 4px; background: var(--knob); border-radius: 50% }
+input:checked { background: var(--accent) }
+input:checked::before { left: 22px }
+footer { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-block: 17px 12px }
+button { color: var(--ink); background: var(--card); font: inherit; border: 1px solid var(--line); border-radius: 9px; padding: 7px 12px; cursor: pointer }
+:is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
+:is(button, input):disabled { opacity: .50; cursor: default }
+.hint, .error { font-size: 13px }
+.error { color: var(--error); margin-top: 8px }
