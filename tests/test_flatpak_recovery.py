@@ -76,5 +76,79 @@ class RecoveryTest(TestCase):
                 recovery.assemble({}, "0.3.0", "126", Path(temp, "out"))
 
 
+class PromoteTest(TestCase):
+    def setUp(self):
+        self.origin = ("source", {"conclusion": "success"}, "from", "to")
+        self.paths = recovery.WORKFLOW + "\0README.md\0"
+        self.workflow = (root / recovery.WORKFLOW).read_text()
+        self.jobs = [{"name": "Assemble and verify all four Flatpaks", "conclusion": "success"}]
+        self.artifacts = [{"name": "bancha-flatpaks", "expired": False, "size_in_bytes": 100}]
+        self.downloads = []
+        self.extra = False
+        self.corrupt = False
+
+    def fake_run(self, *args):
+        return self.paths if args[1] == "diff" else self.workflow
+
+    def fetch(self, args, **_):
+        self.downloads.append(args[3:6])
+        folder = Path(args[7])
+        folder.mkdir()
+        for v in recovery.VARIANTS:
+            for name in recovery.deliverables(v, "0.3.0"):
+                data = folder / name
+                data.write_bytes(b"fixture")
+                digest = "0" * 64 if self.corrupt else recovery.sha256(data)
+                (folder / f"{name}.sha256").write_text(f"{digest}  {name}\n")
+        if self.extra:
+            (folder / "unexpected.flatpak").touch()
+
+    def promote(self, out):
+        with patch.object(recovery, "verified_origin", return_value=self.origin), \
+                patch.object(recovery, "run", side_effect=self.fake_run), \
+                patch.object(recovery, "gh_pages", side_effect=[self.jobs, self.artifacts]), \
+                patch.object(recovery.subprocess, "run", side_effect=self.fetch):
+            recovery.promote("123", "0.3.0", out)
+
+    def test_promote_downloads_only_the_verified_set(self):
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp, "out")
+            self.promote(out)
+            self.assertEqual(len(list(out.iterdir())), 14)
+            self.assertEqual(self.downloads, [("123", "--name", "bancha-flatpaks")])
+
+    def test_changed_source_is_rejected_without_downloading(self):
+        self.paths += "core/src/lib.rs\0"
+        self.rejected("inputs changed")
+        self.assertEqual(self.downloads, [])
+
+    def test_edited_workflow_build_job_is_rejected(self):
+        self.workflow = self.workflow.replace("timeout-minutes: 50", "timeout-minutes: 49")
+        self.rejected("build job changed")
+
+    def test_missing_assembly_is_rejected(self):
+        self.jobs = []
+        self.rejected("successfully verify")
+
+    def test_expired_artifact_is_rejected(self):
+        self.artifacts[0]["expired"] = True
+        self.rejected("one available")
+
+    def test_extra_file_is_rejected(self):
+        self.extra = True
+        self.rejected("exactly the expected")
+
+    def test_corrupt_checksum_is_rejected(self):
+        self.corrupt = True
+        self.rejected("checksum mismatch")
+
+    def rejected(self, message):
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp, "out")
+            with self.assertRaisesRegex(ValueError, message):
+                self.promote(out)
+            self.assertFalse(out.exists())
+
+
 if __name__ == "__main__":
     main()

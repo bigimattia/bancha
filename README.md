@@ -92,6 +92,8 @@ Da **Actions → Build and release Flatpaks → Run workflow**, avvia il workflo
 
 Per recuperare una build parzialmente riuscita, avvia lo stesso workflow sul branch con il fix e inserisci in `reuse_run_id` il numero del run precedente (la parte dopo `/actions/runs/`). Il run sorgente deve essere completato e provenire da un commit dello stesso repository già nella storia del branch. Vengono ricompilate le edizioni fallite, quelle senza artefatto disponibile e quelle i cui sorgenti sono cambiati. Una modifica condivisa ricompila tutte le edizioni. A build completata, `bancha-flatpaks` contiene tutti e quattro i bundle, gli script e i relativi checksum verificati. Se non hai apportato modifiche al codice, puoi anche usare **Re-run failed jobs** sul run originale; GitHub usa lo stesso commit.
 
+Per pubblicare senza ricompilare, usa invece `promote_run_id` con l’ID di un run riuscito che contiene l’artefatto completo `bancha-flatpaks`. Lascia vuoto `reuse_run_id`, seleziona il branch predefinito e spunta `publish`. Il workflow scarica il set esistente, ne ricontrolla checksum e corrispondenza con i sorgenti della release, e pubblica senza avviare build. Senza `publish` puoi fare una prova senza creare una release. Se i sorgenti sono cambiati, l’artefatto è scaduto o manca un file, la promozione si ferma: non parte una ricompilazione di nascosto.
+
 Nell'edizione COSMIC il manifest espone Wayland normalmente. Lo script host aggiunge il socket ereditato **solo** al comando che lancia l’applet dal pannello, così il builder non deve conoscere quel permesso.
 
 La versione viene letta da `app/tauri.conf.json`: per una nuova release incrementala prima del lancio. Il workflow non riutilizza un tag già esistente e non sostituisce asset pubblicati.

@@ -7,6 +7,10 @@ on:
         description: Optional previous build run ID; rebuild failed or changed editions only
         type: string
         default: ''
+      promote_run_id:
+        description: Completed run with all four verified Flatpaks; never build in this mode
+        type: string
+        default: ''
       publish:
         description: Publish a private GitHub Release (default branch only)
         type: boolean
@@ -46,6 +50,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REUSE_RUN_ID: ${{ inputs.reuse_run_id }}
+          PROMOTE_RUN_ID: ${{ inputs.promote_run_id }}
         run: python3 .github/scripts/flatpak-recovery.py plan
 
   build:
@@ -197,10 +202,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download and verify fresh and reused bundles
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ inputs.promote_run_id != '' && '0' || '1' }}
+
+      - name: Download and verify fresh, reused or promoted bundles
         env:
           GH_TOKEN: ${{ github.token }}
           REUSED: ${{ needs.plan.outputs.reused }}
+          PROMOTE_RUN_ID: ${{ inputs.promote_run_id }}
         run: python3 .github/scripts/flatpak-recovery.py assemble
 
       - name: Upload the complete verified set
