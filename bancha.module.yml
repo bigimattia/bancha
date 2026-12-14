@@ -12,10 +12,14 @@ build-commands:
   - install -Dm644 packaging/io.github.bigimattia.Bancha.desktop /app/share/applications/io.github.bigimattia.Bancha.desktop
   - install -Dm644 packaging/io.github.bigimattia.Bancha.metainfo.xml /app/share/metainfo/io.github.bigimattia.Bancha.metainfo.xml
   - install -Dm644 LICENSE /app/share/licenses/bancha/LICENSE
-  - install -Dm644 packaging/io.github.bigimattia.Bancha.svg /app/share/icons/hicolor/scalable/apps/io.github.bigimattia.Bancha.svg
+  # A raster icon avoids relying on the host's sandboxed SVG loader.
+  - install -Dm644 packaging/io.github.bigimattia.Bancha.png /app/share/icons/hicolor/128x128/apps/io.github.bigimattia.Bancha.png
   - install -Dm644 packaging/io.github.bigimattia.Bancha.Control.service /app/share/dbus-1/services/io.github.bigimattia.Bancha.Control.service
   - |
+    set -eu
     if [ "${BANCHA_BUILD_COSMIC:-0}" = 1 ]; then
+      # GUI and CLI are already installed; their Cargo intermediates are disposable.
+      rm -rf target
       cargo --config .bancha-build-cache/cosmic.toml build --manifest-path cosmic/Cargo.toml --release --frozen --target-dir target-cosmic
       install -Dm755 target-cosmic/release/bancha-cosmic /app/bin/bancha-cosmic
       install -Dm644 cosmic/io.github.bigimattia.Bancha.Applet.desktop /app/share/applications/io.github.bigimattia.Bancha.Applet.desktop

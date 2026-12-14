@@ -26,6 +26,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Reclaim disk space for the COSMIC SDK and Rust build
+        if: matrix.variant == 'cosmic'
+        run: |
+          set -euo pipefail
+          df -h "$GITHUB_WORKSPACE"
+          # These preinstalled SDKs are not used by Bancha. Only touch this hosted runner.
+          sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h "$GITHUB_WORKSPACE"
+
       - name: Install build tools
         run: |
           sudo apt-get update
@@ -69,6 +78,8 @@ jobs:
           for program in bancha bancha-cli; do
             grep -qE "^-.*[[:space:]]/files/bin/$program$" <<< "$files"
           done
+          icon=/files/share/icons/hicolor/128x128/apps/io.github.bigimattia.Bancha.png
+          ostree --repo="$verify" cat "$ref" "$icon" | cmp - packaging/io.github.bigimattia.Bancha.png
           desktop=$(ostree --repo="$verify" ls -R "$ref" /files/share/applications)
           applet_bin='[[:space:]]/files/bin/bancha-cosmic$'
           applet_desktop='[[:space:]]/files/share/applications/io[.]github[.]bigimattia[.]Bancha[.]Applet[.]desktop$'
