@@ -21,6 +21,9 @@ pub const ACTIVE: u8 = 1;
 pub const REQUESTED: u8 = 2;
 /// Suspend status, screen status, saved screen preference, remaining seconds.
 pub type PowerState = (u8, u8, bool, u64);
+/// The original D-Bus tuple plus the last successfully selected duration.
+pub type PowerDetails = (u8, u8, bool, u64, u64);
+pub const DEFAULT_POWER_SECONDS: u64 = 3600;
 pub const MAX_POWER_SECONDS: u64 = 7 * 24 * 60 * 60;
 static SERIAL: AtomicU64 = AtomicU64::new(0);
 
@@ -202,15 +205,32 @@ pub struct Control {
     suspend: Option<Inhibitor>,
     deadline: Option<Instant>,
     keep_screen: bool,
-    preference: Option<PathBuf>,
+    last_duration: u64,
+    config_dir: Option<PathBuf>,
     wake_timer: std::sync::Arc<Event>,
 }
 
 impl Control {
-    fn new(preference: Option<PathBuf>, wake_timer: std::sync::Arc<Event>) -> Self {
-        let keep_screen = preference.as_ref().and_then(|path| std::fs::read_to_string(path).ok())
-            .is_some_and(|value| value.trim() == "1");
-        Self { idle: None, suspend: None, deadline: None, keep_screen, preference, wake_timer }
+    fn new(config_dir: Option<PathBuf>, wake_timer: std::sync::Arc<Event>) -> Self {
+        let read = |file| config_dir.as_ref()
+            .and_then(|dir| std::fs::read_to_string(dir.join(file)).ok());
+        // Missing preference is ON, but upgrades retain an explicit 0.
+        let keep_screen = read("keep-screen").is_none_or(|value| value.trim() != "0");
+        let last_duration = read("last-duration")
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .filter(|seconds| *seconds <= MAX_POWER_SECONDS)
+            .unwrap_or(DEFAULT_POWER_SECONDS);
+        Self { idle: None, suspend: None, deadline: None, keep_screen, last_duration, config_dir, wake_timer }
+    }
+
+    fn remember_duration(&mut self, seconds: u64) -> std::io::Result<()> {
+        if self.last_duration != seconds {
+            if let Some(dir) = &self.config_dir {
+                save_setting(&dir.join("last-duration"), format!("{seconds}\n").as_bytes())?;
+            }
+            self.last_duration = seconds;
+        }
+        Ok(())
     }
 
     async fn stop(&mut self) {
@@ -246,21 +266,21 @@ async fn release(guard: Option<Inhibitor>) {
     }
 }
 
-fn settings_path() -> Option<PathBuf> {
+fn settings_dir() -> Option<PathBuf> {
     let dir = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
-    dir.is_absolute().then(|| dir.join("bancha/keep-screen"))
+    dir.is_absolute().then(|| dir.join("bancha"))
 }
 
-fn save_preference(path: &FsPath, keep: bool) -> std::io::Result<()> {
+fn save_setting(path: &FsPath, value: &[u8]) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let parent = path.parent().expect("preference file has a parent");
     std::fs::create_dir_all(parent)?;
-    let temp = parent.join(format!(".keep-screen-{}-{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed)));
+    let temp = parent.join(format!(".setting-{}-{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed)));
     let mut file = std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&temp)?;
     let result = (|| {
-        file.write_all(if keep { b"1\n" } else { b"0\n" })?;
+        file.write_all(value)?;
         file.sync_all()?;
         std::fs::rename(&temp, path)
     })();
@@ -296,14 +316,28 @@ impl Control {
         )
     }
 
+    fn power_state_details(&self) -> PowerDetails {
+        let (sleep, screen, keep_screen, remaining) = self.power_state();
+        (sleep, screen, keep_screen, remaining, self.last_duration)
+    }
+
     async fn set_power(&mut self, enabled: bool, duration_seconds: u64) -> fdo::Result<PowerState> {
         if duration_seconds > MAX_POWER_SECONDS {
             return Err(fdo::Error::InvalidArgs("Durata massima: 7 giorni".into()));
         }
         self.expire().await;
         if enabled {
-            if self.suspend.is_none() {
-                self.suspend = Some(Inhibitor::acquire(Kind::Suspend).await.map_err(fdo::Error::Failed)?);
+            let new_guard = if self.suspend.is_none() {
+                Some(Inhibitor::acquire(Kind::Suspend).await.map_err(fdo::Error::Failed)?)
+            } else {
+                None
+            };
+            if let Err(error) = self.remember_duration(duration_seconds) {
+                release(new_guard).await;
+                return Err(fdo::Error::Failed(format!("Impossibile salvare la durata: {error}")));
+            }
+            if new_guard.is_some() {
+                self.suspend = new_guard;
             }
             self.deadline = (duration_seconds > 0).then(|| Instant::now() + Duration::from_secs(duration_seconds));
             self.wake_timer.notify(1);
@@ -323,11 +357,19 @@ impl Control {
         self.set_power(enable, duration_seconds).await
     }
 
+    async fn set_power_remembered(&mut self) -> fdo::Result<PowerState> {
+        self.set_power(true, self.last_duration).await
+    }
+
+    async fn toggle_power_remembered(&mut self) -> fdo::Result<PowerState> {
+        self.toggle_power(self.last_duration).await
+    }
+
     async fn set_screen_preference(&mut self, keep: bool) -> fdo::Result<PowerState> {
         self.expire().await;
         if self.keep_screen != keep {
-            if let Some(path) = self.preference.as_ref() {
-                save_preference(path, keep)
+            if let Some(dir) = &self.config_dir {
+                save_setting(&dir.join("keep-screen"), if keep { b"1\n" } else { b"0\n" })
                     .map_err(|error| fdo::Error::Failed(format!("Impossibile salvare la preferenza schermo: {error}")))?;
             }
             self.keep_screen = keep;
@@ -343,7 +385,7 @@ pub fn serve() -> Result<(), String> {
         let wake = std::sync::Arc::new(Event::new());
         let service = zbus::connection::Builder::session()
             .and_then(|b| b.name(BUS))
-            .and_then(|b| b.serve_at(PATH, Control::new(settings_path(), wake.clone())))
+            .and_then(|b| b.serve_at(PATH, Control::new(settings_dir(), wake.clone())))
             .map_err(|e| e.to_string())?
             .build().await.map_err(|e| e.to_string())?;
         let handle = service.object_server().interface::<_, Control>(PATH).await.map_err(|e| e.to_string())?;
@@ -386,6 +428,15 @@ pub fn open_app() -> Result<(), String> {
 
 pub fn read_power() -> Result<PowerState, String> {
     call("PowerState", &())
+}
+pub fn read_power_details() -> Result<PowerDetails, String> {
+    call("PowerStateDetails", &())
+}
+pub fn set_power_remembered() -> Result<PowerState, String> {
+    call("SetPowerRemembered", &())
+}
+pub fn toggle_power_remembered() -> Result<PowerState, String> {
+    call("TogglePowerRemembered", &())
 }
 pub fn set_power(enabled: bool, duration_seconds: u64) -> Result<PowerState, String> {
     call("SetPower", &(enabled, duration_seconds))

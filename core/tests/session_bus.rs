@@ -1,5 +1,5 @@
 use async_io::block_on;
-use keepawake_core::{read_power, set_power, set_screen_preference, toggle_power, ACTIVE, OFF, REQUESTED};
+use keepawake_core::{read_power, read_power_details, set_power, set_power_remembered, set_screen_preference, toggle_power, toggle_power_remembered, ACTIVE, DEFAULT_POWER_SECONDS, OFF, REQUESTED};
 use std::collections::HashMap;
 use std::process::{Child, Command};
 use std::sync::{Arc, Mutex};
@@ -123,8 +123,8 @@ fn timer_releases_both_guards_and_screen_pref_follows_power() {
         if read_power().is_ok() { break; }
         std::thread::sleep(Duration::from_millis(40));
     }
-    assert_eq!(read_power().unwrap(), (OFF, OFF, false, 0));
-    assert_eq!(set_screen_preference(true).unwrap(), (OFF, OFF, true, 0));
+    assert_eq!(read_power().unwrap(), (OFF, OFF, true, 0));
+    assert_eq!(read_power_details().unwrap(), (OFF, OFF, true, 0, DEFAULT_POWER_SECONDS));
     assert!(log.lock().unwrap().opens.is_empty());
     assert_eq!(set_power(true, 2).unwrap(), (ACTIVE, ACTIVE, true, 2));
     let state_dbus = Command::new("gdbus")
@@ -141,26 +141,35 @@ fn timer_releases_both_guards_and_screen_pref_follows_power() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(read_power().unwrap(), (OFF, OFF, true, 0));
+    assert_eq!(read_power_details().unwrap(), (OFF, OFF, true, 0, 2));
     assert_eq!(toggle_power(0).unwrap(), (ACTIVE, ACTIVE, true, 0));
     assert_eq!(set_screen_preference(false).unwrap(), (ACTIVE, OFF, false, 0));
     assert_eq!(toggle_power(3600).unwrap(), (OFF, OFF, false, 0));
+    assert_eq!(read_power_details().unwrap(), (OFF, OFF, false, 0, 0));
     assert_eq!(log.lock().unwrap().opens, vec![4, 8, 4, 8]);
     log.lock().unwrap().reject_suspend = true;
-    assert!(set_power(true, 0).unwrap_err().contains("annullata o rifiutata"));
-    assert_eq!(read_power().unwrap(), (OFF, OFF, false, 0));
+    assert!(set_power(true, 2700).unwrap_err().contains("annullata o rifiutata"));
+    assert_eq!(read_power_details().unwrap(), (OFF, OFF, false, 0, 0));
     log.lock().unwrap().reject_suspend = false;
     log.lock().unwrap().silent = true;
-    assert_eq!(set_power(true, 0).unwrap(), (REQUESTED, OFF, false, 0));
+    assert_eq!(set_power(true, 2700).unwrap(), (REQUESTED, OFF, false, 2700));
     assert_eq!(set_power(false, 0).unwrap(), (OFF, OFF, false, 0));
-    assert_eq!(set_screen_preference(true).unwrap(), (OFF, OFF, true, 0));
+    assert_eq!(read_power_details().unwrap(), (OFF, OFF, false, 0, 2700));
     drop(first);
     let second = service();
     for _ in 0..50 {
         if read_power().is_ok() { break; }
         std::thread::sleep(Duration::from_millis(40));
     }
-    assert_eq!(read_power().unwrap(), (OFF, OFF, true, 0));
+    // Existing explicit OFF is respected across calls, expiry and process restart.
+    assert_eq!(read_power_details().unwrap(), (OFF, OFF, false, 0, 2700));
+    log.lock().unwrap().silent = false;
+    assert_eq!(set_power_remembered().unwrap(), (ACTIVE, OFF, false, 2700));
+    assert_eq!(toggle_power_remembered().unwrap(), (OFF, OFF, false, 0));
+    assert_eq!(toggle_power_remembered().unwrap(), (ACTIVE, OFF, false, 2700));
+    assert_eq!(set_screen_preference(true).unwrap(), (ACTIVE, ACTIVE, true, 2700));
+    assert_eq!(toggle_power_remembered().unwrap(), (OFF, OFF, true, 0));
+    assert_eq!(read_power_details().unwrap(), (OFF, OFF, true, 0, 2700));
     drop(second);
     std::fs::remove_dir_all(user_config).unwrap();
 }

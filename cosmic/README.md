@@ -6,7 +6,7 @@ Applet nativa opzionale per il pannello COSMIC, con l’icona Bancha e un solo i
 Scarica `bancha-cosmic-setup.sh` dalla release ed eseguilo dal terminale della tua sessione COSMIC:
 
 ```sh
-sh bancha-cosmic-setup.sh --install ./bancha-cosmic-0.3.0-x86_64.flatpak
+sh bancha-cosmic-setup.sh --install ./bancha-cosmic-0.3.1-x86_64.flatpak
 ```
 
 Se il bundle è già installato, non serve `--install`. Su Flatpak che filtrano `X-CosmicApplet`, lo script registra un launcher utente che riusa il binario nel Flatpak e il socket Wayland assegnato dal pannello. Non richiede sudo e non scrive negli export di Flatpak. Riconosce il launcher manuale suggerito in precedenza e lo lascia intatto.

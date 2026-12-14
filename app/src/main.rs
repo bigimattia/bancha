@@ -1,4 +1,4 @@
-use keepawake_core::{PowerState, read_power, set_power, set_screen_preference};
+use keepawake_core::{PowerDetails, read_power_details, set_power, set_screen_preference};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -7,21 +7,23 @@ struct State {
     screen: u8,
     keep_screen: bool,
     remaining_seconds: u64,
+    last_duration_seconds: u64,
 }
 
-impl From<PowerState> for State {
-    fn from((sleep, screen, keep_screen, remaining_seconds): PowerState) -> Self {
+impl From<PowerDetails> for State {
+    fn from((sleep, screen, keep_screen, remaining_seconds, last_duration_seconds): PowerDetails) -> Self {
         Self {
             sleep,
             screen,
             keep_screen,
             remaining_seconds,
+            last_duration_seconds,
         }
     }
 }
 
 async fn in_worker(
-    work: impl FnOnce() -> Result<PowerState, String> + Send + 'static,
+    work: impl FnOnce() -> Result<PowerDetails, String> + Send + 'static,
 ) -> Result<State, String> {
     tauri::async_runtime::spawn_blocking(work)
         .await
@@ -31,17 +33,17 @@ async fn in_worker(
 
 #[tauri::command]
 async fn state() -> Result<State, String> {
-    in_worker(read_power).await
+    in_worker(read_power_details).await
 }
 
 #[tauri::command]
 async fn power(enabled: bool, duration_seconds: u64) -> Result<State, String> {
-    in_worker(move || set_power(enabled, duration_seconds)).await
+    in_worker(move || { set_power(enabled, duration_seconds)?; read_power_details() }).await
 }
 
 #[tauri::command]
 async fn screen_preference(keep: bool) -> Result<State, String> {
-    in_worker(move || set_screen_preference(keep)).await
+    in_worker(move || { set_screen_preference(keep)?; read_power_details() }).await
 }
 
 fn main() {

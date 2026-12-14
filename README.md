@@ -17,7 +17,7 @@ Per l’edizione standard usa `flatpak install --user ./bancha-VERSION-x86_64.fl
 Per un’integrazione desktop scarica anche lo script corrispondente e lancialo dalla sessione del tuo utente, senza sudo. Per esempio:
 
 ```sh
-sh bancha-cosmic-setup.sh --install ./bancha-cosmic-0.3.0-x86_64.flatpak
+sh bancha-cosmic-setup.sh --install ./bancha-cosmic-0.3.1-x86_64.flatpak
 ```
 
 Per GNOME o KDE usa rispettivamente `bancha-gnome-setup.sh` o `bancha-kde-setup.sh` e passa il bundle corrispondente. Se il bundle è già installato, esegui lo script senza `--install`. Lo script registra l’integrazione nella sessione utente, senza scrivere negli export di Flatpak. Usa `--system` prima di `--install` se vuoi installare il **Flatpak** a livello di sistema; la registrazione del pannello resta per utente.
@@ -51,7 +51,7 @@ bancha settings screen on
 bancha settings screen off
 ```
 
-`power on` e `power toggle` senza durata usano un’ora. Le durate personalizzate accettano `s`, `m`, `h`, `d` (fino a sette giorni). Lo stato indica `requested` quando il backend non conferma l’inibizione. `settings screen on` cambia una preferenza, non forza lo schermo ad accendersi se PC attivo è spento.
+`power on` e `power toggle` senza durata usano l’ultima durata attivata (un’ora al primo avvio). La GUI e l’applet COSMIC chiedono la durata all’attivazione e indicano con una spunta l’ultima usata. Annullare la scelta non attiva nulla. Le durate personalizzate accettano `s`, `m`, `h`, `d` (fino a sette giorni). Lo stato indica `requested` quando il backend non conferma l’inibizione. «Mantieni acceso lo schermo» è attivo come preferenza predefinita. Il controllo GUI è disabilitato quando «PC attivo» è spento, ma conserva il valore. `settings screen on|off` può configurarlo da terminale anche a PC attivo spento, senza accendere lo schermo.
 
 Per una scorciatoia, crea un comando personalizzato in **Impostazioni → Tastiera** del desktop. Per esempio, per attivare/disattivare il blocco da un’ora:
 

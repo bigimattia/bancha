@@ -4,7 +4,7 @@ use cosmic::iced::platform_specific::shell::wayland::commands::popup::{destroy_p
 use cosmic::iced::{Limits, Subscription, time, window::Id};
 use cosmic::prelude::*;
 use cosmic::widget;
-use keepawake_core::{OFF, PowerState, REQUESTED, open_app, read_power, set_power};
+use keepawake_core::{DEFAULT_POWER_SECONDS, OFF, PowerDetails, REQUESTED, open_app, read_power_details, set_power};
 
 #[derive(Debug, Clone)]
 enum Message {
@@ -19,7 +19,7 @@ enum Message {
     Refresh,
     OpenApp,
     AppOpened(Result<(), String>),
-    Finished(bool, Result<PowerState, String>),
+    Finished(bool, Result<PowerDetails, String>),
 }
 
 #[derive(Default)]
@@ -34,7 +34,7 @@ enum Page {
 struct Awake {
     core: cosmic::Core,
     popup: Option<Id>,
-    power: PowerState,
+    power: PowerDetails,
     page: Page,
     minutes: String,
     busy: bool,
@@ -122,12 +122,27 @@ impl cosmic::Application for Awake {
                     .add(widget::settings::item(self.status(), toggle))
                     .add(widget::button::standard("Apri app").on_press(Message::OpenApp))
             }
-            Page::Duration => content
-                .add(widget::text("Per quanto tempo?"))
-                .add(widget::button::standard("1 ora").on_press(Message::Duration(3600)))
-                .add(widget::button::standard("Senza scadenza").on_press(Message::Duration(0)))
-                .add(widget::button::standard("Personalizza…").on_press(Message::Custom))
-                .add(widget::button::standard("Annulla").on_press(Message::Back)),
+            Page::Duration => {
+                let previous = self.power.4;
+                let mark = |seconds, label: &str| {
+                    if previous == seconds { format!("✓ {label}") } else { label.to_owned() }
+                };
+                let mut options = content
+                    .add(widget::text("Per quanto tempo?"))
+                    .add(widget::button::standard(mark(DEFAULT_POWER_SECONDS, "1 ora"))
+                        .on_press(Message::Duration(DEFAULT_POWER_SECONDS)))
+                    .add(widget::button::standard(mark(0, "Senza scadenza"))
+                        .on_press(Message::Duration(0)));
+                if previous != 0 && previous != DEFAULT_POWER_SECONDS {
+                    options = options.add(
+                        widget::button::standard(format!("✓ Personalizzata: {}", duration_label(previous)))
+                            .on_press(Message::Duration(previous)),
+                    );
+                }
+                options
+                    .add(widget::button::standard("Personalizza…").on_press(Message::Custom))
+                    .add(widget::button::standard("Annulla").on_press(Message::Back))
+            }
             Page::Custom => {
                 let enabled = self.custom_seconds().is_some() && self.known && !self.busy;
                 let apply = widget::button::standard("Attiva");
@@ -186,7 +201,7 @@ impl cosmic::Application for Awake {
                         return get_popup(settings);
                     }
                     self.busy = true;
-                    return Task::batch([get_popup(settings), call(false, read_power)]);
+                    return Task::batch([get_popup(settings), call(false, read_power_details)]);
                 }
             }
             Message::Closed(id) => {
@@ -196,22 +211,24 @@ impl cosmic::Application for Awake {
             }
             Message::Refresh if !self.busy && matches!(self.page, Page::Main) => {
                 self.busy = true;
-                return call(false, read_power);
+                return call(false, read_power_details);
             }
             Message::Toggle(true) if !self.busy && self.known && self.power.0 == OFF => {
                 self.page = Page::Duration;
             }
             Message::Toggle(false) if !self.busy && self.known && self.power.0 != OFF => {
                 self.busy = true;
-                return call(true, || set_power(false, 0));
+                return call(true, || set_power_and_read(false, 0));
             }
             Message::Duration(seconds) if !self.busy && self.known => {
                 self.page = Page::Main;
                 self.busy = true;
-                return call(true, move || set_power(true, seconds));
+                return call(true, move || set_power_and_read(true, seconds));
             }
             Message::Custom => {
-                self.minutes.clear();
+                let previous = self.power.4;
+                let minutes = if previous == 0 { 60 } else { previous.div_ceil(60) };
+                self.minutes = minutes.to_string();
                 self.page = Page::Custom;
             }
             Message::Minutes(value) => self.minutes = value,
@@ -219,7 +236,7 @@ impl cosmic::Application for Awake {
                 if let Some(seconds) = self.custom_seconds() {
                     self.page = Page::Main;
                     self.busy = true;
-                    return call(true, move || set_power(true, seconds));
+                    return call(true, move || set_power_and_read(true, seconds));
                 }
             }
             Message::Back => {
@@ -258,7 +275,7 @@ impl cosmic::Application for Awake {
                     Err(error) => {
                         if !write {
                             self.known = false;
-                            self.power = PowerState::default();
+                            self.power = PowerDetails::default();
                         }
                         self.error = Some(error);
                         self.action_error = write;
@@ -271,9 +288,23 @@ impl cosmic::Application for Awake {
     }
 }
 
+fn duration_label(seconds: u64) -> String {
+    let (minutes, rest) = (seconds / 60, seconds % 60);
+    match (minutes, rest) {
+        (0, _) => format!("{rest} s"),
+        (_, 0) => format!("{minutes} min"),
+        _ => format!("{minutes} min {rest} s"),
+    }
+}
+
+fn set_power_and_read(enabled: bool, seconds: u64) -> Result<PowerDetails, String> {
+    set_power(enabled, seconds)?;
+    read_power_details()
+}
+
 fn call(
     write: bool,
-    operation: impl FnOnce() -> Result<PowerState, String> + Send + 'static,
+    operation: impl FnOnce() -> Result<PowerDetails, String> + Send + 'static,
 ) -> Task<cosmic::Action<Message>> {
     Task::perform(
         async move {

@@ -1,5 +1,5 @@
 use keepawake_core::{
-    read_power, serve, set_power, set_screen_preference, toggle_power, ACTIVE, MAX_POWER_SECONDS,
+    read_power, serve, set_power, set_power_remembered, set_screen_preference, toggle_power, toggle_power_remembered, ACTIVE, MAX_POWER_SECONDS,
     OFF, REQUESTED,
 };
 use std::process::ExitCode;
@@ -34,10 +34,10 @@ fn run(args: &[String]) -> Result<(), String> {
     {
         ["service"] => return serve(),
         [] | ["status"] => read_power()?,
-        ["power" | "sleep", "on"] => set_power(true, 3600)?,
+        ["power" | "sleep", "on"] => set_power_remembered()?,
         ["power" | "sleep", "on", value] => set_power(true, duration(value)?)?,
         ["power" | "sleep", "off"] | ["off"] => set_power(false, 0)?,
-        ["power", "toggle"] => toggle_power(3600)?,
+        ["power", "toggle"] => toggle_power_remembered()?,
         ["power", "toggle", value] => toggle_power(duration(value)?)?,
         ["settings", "screen", value @ ("on" | "off")] | ["screen", value @ ("on" | "off")] => {
             set_screen_preference(*value == "on")?
