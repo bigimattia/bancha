@@ -14,13 +14,13 @@ struct State {
     keep_screen: bool,
     remaining_seconds: u64,
     last_duration_seconds: u64,
-    #[cfg(target_os = "macos")]
     restore_power_on_launch: bool,
 }
 
-impl From<PowerDetails> for State {
-    fn from(
+impl State {
+    fn new(
         (sleep, screen, keep_screen, remaining_seconds, last_duration_seconds): PowerDetails,
+        restore_power_on_launch: bool,
     ) -> Self {
         Self {
             sleep,
@@ -28,8 +28,7 @@ impl From<PowerDetails> for State {
             keep_screen,
             remaining_seconds,
             last_duration_seconds,
-            #[cfg(target_os = "macos")]
-            restore_power_on_launch: keepawake_core::restore_preference_enabled().unwrap_or(false),
+            restore_power_on_launch,
         }
     }
 }
@@ -37,10 +36,12 @@ impl From<PowerDetails> for State {
 async fn in_worker(
     work: impl FnOnce() -> Result<PowerDetails, String> + Send + 'static,
 ) -> Result<State, String> {
-    tauri::async_runtime::spawn_blocking(work)
-        .await
-        .map_err(|e| e.to_string())?
-        .map(Into::into)
+    tauri::async_runtime::spawn_blocking(move || {
+        let details = work()?;
+        Ok(State::new(details, keepawake_core::restore_preference_enabled()?))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -77,13 +78,7 @@ async fn screen_preference(keep: bool) -> Result<State, String> {
 
 #[tauri::command]
 async fn restore_preference(keep: bool) -> Result<State, String> {
-    #[cfg(target_os = "macos")]
-    return in_worker(move || keepawake_core::set_restore_preference(keep)).await;
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = keep;
-        Err("Impostazione disponibile solo su macOS".into())
-    }
+    in_worker(move || keepawake_core::set_restore_preference(keep)).await
 }
 
 #[tauri::command]

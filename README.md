@@ -1,6 +1,6 @@
 # Bancha
 
-Bancha prende il nome dal tè verde giapponese di tutti i giorni. È una piccola utility Rust per macOS e Linux Wayland. **PC attivo** chiede al desktop di non sospendersi per un’ora, per una durata personalizzata o senza scadenza. La preferenza **Tieni acceso lo schermo** ha effetto solo mentre PC attivo è acceso. La finestra e la CLI condividono lo stesso stato: non serve lasciare la finestra aperta. Su Linux i pannelli usano lo stesso servizio D-Bus e i blocchi non vengono ripristinati all’avvio. Su macOS si usa un backend nativo separato.
+Bancha prende il nome dal tè verde giapponese di tutti i giorni. È una piccola utility Rust per macOS e Linux Wayland. **PC attivo** chiede al desktop di non sospendersi per un’ora, per una durata personalizzata o senza scadenza. La preferenza **Tieni acceso lo schermo** ha effetto solo mentre PC attivo è acceso. La finestra e la CLI condividono lo stesso stato: non serve lasciare la finestra aperta. Su Linux i pannelli usano lo stesso servizio D-Bus; macOS usa un backend nativo separato. Su entrambi puoi abilitare il ripristino di **PC attivo**.
 
 ## macOS (Apple Silicon e Intel)
 
@@ -76,6 +76,12 @@ flatpak run --command=bancha-cli io.github.bigimattia.Bancha power toggle 1h
 ```
 
 Bancha non intercetta i tasti né registra scorciatoie globali. Puoi cambiare tasto, durata o comando dal pannello del desktop. Anche su compositor che configurano i tasti via file, usa lo stesso comando.
+
+### Ripristino su Linux
+
+In **Impostazioni → Ripristina «PC attivo» all’avvio** o con `bancha settings restore on`, puoi abilitare lo stesso comportamento su Wayland. L’opzione è spenta di default. Il servizio D-Bus ripristina lo stato quando parte, ad esempio all’apertura dell’app o quando un applet già installato lo contatta. Bancha non si aggiunge da sola all’avvio della sessione: senza un applet, usa le impostazioni del desktop per aprire Bancha all’accesso.
+
+Una durata in corso conserva la scadenza originale e non modifica la durata della prossima attivazione. Disattivando **PC attivo** cancelli lo stato da ripristinare; disattivare la preferenza di ripristino lascia invece invariato un blocco già in corso.
 
 ## Nei pannelli desktop
 

@@ -1,11 +1,12 @@
 #![cfg(target_os = "linux")]
 
 use async_io::block_on;
+use keepawake_core::{restore_power, restore_preference_enabled, set_restore_preference};
 use keepawake_core::{read_power, read_power_details, set_duration_preference, set_power, set_power_remembered, set_screen_preference, toggle_power, toggle_power_remembered, ACTIVE, DEFAULT_POWER_SECONDS, OFF, REQUESTED};
 use std::collections::HashMap;
 use std::process::{Child, Command};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zbus::message::Header;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 use zbus::{interface, Connection};
@@ -113,6 +114,13 @@ fn timer_releases_both_guards_and_screen_pref_follows_power() {
     });
     let user_config = std::env::temp_dir().join(format!("bancha-mock-{}", std::process::id()));
     std::fs::create_dir(&user_config).unwrap();
+    let wait = || {
+        let until = Instant::now() + Duration::from_secs(4);
+        while read_power().is_err() {
+            assert!(Instant::now() < until, "Bancha did not register on the session bus");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
     let service = || Service(
         Command::new(env!("CARGO_BIN_EXE_bancha-cli"))
             .arg("service")
@@ -176,6 +184,66 @@ fn timer_releases_both_guards_and_screen_pref_follows_power() {
     assert_eq!(set_screen_preference(true).unwrap(), (ACTIVE, ACTIVE, true, 2700));
     assert_eq!(toggle_power_remembered().unwrap(), (OFF, OFF, true, 0));
     assert_eq!(read_power_details().unwrap(), (OFF, OFF, true, 0, 2700));
+    assert!(!restore_preference_enabled().unwrap());
+    // Default OFF on upgrade, opting in while off never turns the inhibitor on.
+    assert_eq!(set_restore_preference(true).unwrap(), (OFF, OFF, true, 0, 2700));
+    assert!(restore_preference_enabled().unwrap());
+    let cli = Command::new(env!("CARGO_BIN_EXE_bancha-cli"))
+        .args(["settings", "restore"]).output().unwrap();
+    assert!(cli.status.success());
+    assert_eq!(String::from_utf8_lossy(&cli.stdout).trim(), "restore=on");
+
+    set_screen_preference(false).unwrap();
+    set_power(true, 180).unwrap();
+    set_duration_preference(3600).unwrap();
+    let state_file = user_config.join("bancha/restore-power");
+    let original_deadline = std::fs::read_to_string(&state_file).unwrap();
     drop(second);
+    // The restart requests inhibition before a status call, just like D-Bus activation.
+    let opens_before = log.lock().unwrap().opens.len();
+    let third = service();
+    let limit = Instant::now() + Duration::from_secs(3);
+    while log.lock().unwrap().opens.len() == opens_before {
+        assert!(Instant::now() < limit, "startup did not reacquire inhibition");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (power, screen, keep, remaining, next_duration) = read_power_details().unwrap();
+    assert_eq!((power, screen, keep, next_duration), (ACTIVE, OFF, false, 3600));
+    assert!((1..=180).contains(&remaining));
+    assert_eq!(std::fs::read_to_string(&state_file).unwrap(), original_deadline);
+    // The old countdown did not become the next activation's preference.
+    assert_eq!(restore_power().unwrap().4, 3600);
+    assert_eq!(std::fs::read_to_string(&state_file).unwrap(), original_deadline);
+
+    set_power(false, 0).unwrap();
+    assert_eq!(std::fs::read_to_string(&state_file).unwrap(), "idle");
+    drop(third);
+    let expired = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() - 1;
+    std::fs::write(&state_file, expired.to_string()).unwrap();
+    let opens_before = log.lock().unwrap().opens.len();
+    let fourth = service();
+    wait();
+    assert_eq!(read_power_details().unwrap(), (OFF, OFF, false, 0, 3600));
+    assert_eq!(log.lock().unwrap().opens.len(), opens_before);
+    assert_eq!(std::fs::read_to_string(&state_file).unwrap(), "idle");
+
+    set_power(true, 0).unwrap();
+    assert_eq!(std::fs::read_to_string(&state_file).unwrap(), "forever");
+    drop(fourth);
+    log.lock().unwrap().reject_suspend = true;
+    let fifth = service();
+    wait();
+    assert_eq!(read_power().unwrap(), (OFF, OFF, false, 0));
+    assert!(restore_preference_enabled().unwrap());
+    assert!(restore_power().unwrap_err().contains("annullata o rifiutata"));
+    log.lock().unwrap().reject_suspend = false;
+    assert_eq!(restore_power().unwrap(), (ACTIVE, OFF, false, 0, 0));
+    assert_eq!(set_restore_preference(false).unwrap(), (ACTIVE, OFF, false, 0, 0));
+    drop(fifth);
+    let sixth = service();
+    wait();
+    assert!(!restore_preference_enabled().unwrap());
+    assert_eq!(read_power().unwrap(), (OFF, OFF, false, 0));
+    drop(sixth);
     std::fs::remove_dir_all(user_config).unwrap();
 }

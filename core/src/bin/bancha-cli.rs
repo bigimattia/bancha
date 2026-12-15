@@ -4,7 +4,7 @@ use keepawake_core::{
 };
 use std::process::ExitCode;
 
-const USAGE: &str = "bancha-cli status | power on [1h|forever|45m] | power off | power toggle [1h|forever|45m] | settings screen on|off";
+const USAGE: &str = "bancha-cli status | power on [1h|forever|45m] | power off | power toggle [1h|forever|45m] | settings screen on|off | settings restore [on|off] | power restore";
 
 fn duration(input: &str) -> Result<u64, String> {
     if input == "forever" {
@@ -32,18 +32,15 @@ fn run(args: &[String]) -> Result<(), String> {
         .collect::<Vec<_>>()
         .as_slice()
     {
-        #[cfg(target_os = "macos")]
         ["settings", "restore"] => {
             println!("restore={}", if keepawake_core::restore_preference_enabled()? { "on" } else { "off" });
             return Ok(());
         }
-        #[cfg(target_os = "macos")]
         ["settings", "restore", value @ ("on" | "off")] => {
             keepawake_core::set_restore_preference(*value == "on")?;
             println!("restore={value}");
             return Ok(());
         }
-        #[cfg(target_os = "macos")]
         ["power", "restore"] => {
             let (power, screen, keep, remaining, _) = keepawake_core::restore_power()?;
             (power, screen, keep, remaining)
@@ -60,8 +57,6 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         ["--help"] | ["-h"] | ["help"] => {
             println!("{USAGE}");
-            #[cfg(target_os = "macos")]
-            println!("macOS: settings restore [on|off] | power restore");
             return Ok(());
         }
         _ => return Err(format!("Uso: {USAGE}")),

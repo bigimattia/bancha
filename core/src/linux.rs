@@ -5,7 +5,7 @@ use std::path::{Path as FsPath, PathBuf};
 use futures_lite::{future, StreamExt};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zbus::zvariant::{OwnedFd, OwnedObjectPath, OwnedValue, Value};
 use zbus::{fdo, Connection, Proxy};
 
@@ -213,10 +213,45 @@ async fn acquire_logind() -> Result<OwnedFd, String> {
     .await
 }
 
+const RESTORE_FILE: &str = "restore-power";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StartupPower {
+    Disabled,
+    Idle,
+    Forever,
+    Until(u64),
+}
+
+impl StartupPower {
+    fn parse(value: &str) -> Self {
+        match value.trim() {
+            "idle" => Self::Idle,
+            "forever" => Self::Forever,
+            value => value.parse().map_or(Self::Disabled, Self::Until),
+        }
+    }
+
+    fn duration_at(self, now: u64) -> Option<u64> {
+        match self {
+            Self::Forever => Some(0),
+            Self::Until(end) if end > now && end - now <= MAX_POWER_SECONDS => Some(end - now),
+            _ => None,
+        }
+    }
+}
+
+fn unix_seconds() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
 pub struct Control {
     idle: Option<Inhibitor>,
     suspend: Option<Inhibitor>,
     deadline: Option<Instant>,
+    active_until: Option<u64>,
+    startup: StartupPower,
+    initialized: bool,
     keep_screen: bool,
     last_duration: u64,
     config_dir: Option<PathBuf>,
@@ -233,7 +268,12 @@ impl Control {
             .and_then(|value| value.trim().parse::<u64>().ok())
             .filter(|seconds| *seconds <= MAX_POWER_SECONDS)
             .unwrap_or(DEFAULT_POWER_SECONDS);
-        Self { idle: None, suspend: None, deadline: None, keep_screen, last_duration, config_dir, wake_timer }
+        let startup = read(RESTORE_FILE)
+            .as_deref().map_or(StartupPower::Disabled, StartupPower::parse);
+        Self {
+            idle: None, suspend: None, deadline: None, active_until: None,
+            startup, initialized: false, keep_screen, last_duration, config_dir, wake_timer,
+        }
     }
 
     fn remember_duration(&mut self, seconds: u64) -> std::io::Result<()> {
@@ -246,8 +286,75 @@ impl Control {
         Ok(())
     }
 
+    fn save_startup(&mut self, next: StartupPower) -> std::io::Result<()> {
+        if next != self.startup {
+            if let Some(dir) = &self.config_dir {
+                let value = match next {
+                    StartupPower::Disabled => "disabled".to_owned(),
+                    StartupPower::Idle => "idle".to_owned(),
+                    StartupPower::Forever => "forever".to_owned(),
+                    StartupPower::Until(end) => end.to_string(),
+                };
+                save_setting(&dir.join(RESTORE_FILE), value.as_bytes())?;
+            }
+            self.startup = next;
+        }
+        Ok(())
+    }
+
+    fn startup_error(error: std::io::Error) -> fdo::Error {
+        fdo::Error::Failed(format!("Impossibile salvare il ripristino di PC attivo: {error}"))
+    }
+
+    fn forget_activation(&mut self) -> fdo::Result<()> {
+        if self.startup != StartupPower::Disabled {
+            self.save_startup(StartupPower::Idle).map_err(Self::startup_error)?;
+        }
+        Ok(())
+    }
+
+    async fn restore_activation(&mut self) -> fdo::Result<()> {
+        self.expire().await;
+        if self.suspend.is_some() {
+            return Ok(());
+        }
+        let saved = self.startup;
+        if saved.duration_at(unix_seconds()).is_none() {
+            if matches!(saved, StartupPower::Until(_)) {
+                self.forget_activation()?;
+            }
+            return Ok(());
+        }
+        let guard = Inhibitor::acquire(Kind::Suspend).await.map_err(fdo::Error::Failed)?;
+        // A slow backend can outlive the saved deadline. Never start a fresh timer.
+        let now = Instant::now();
+        let Some(seconds) = saved.duration_at(unix_seconds()) else {
+            guard.release().await;
+            return self.forget_activation();
+        };
+        self.suspend = Some(guard);
+        self.active_until = match saved { StartupPower::Until(end) => Some(end), _ => None };
+        self.deadline = (seconds > 0).then(|| now + Duration::from_secs(seconds));
+        self.wake_timer.notify(1);
+        self.sync_screen().await;
+        self.expire().await;
+        Ok(())
+    }
+
+    // Startup and the first D-Bus caller share the same exclusive Control lock.
+    // Retry an unavailable backend only on an explicit RestorePower request.
+    async fn initialize(&mut self) {
+        if !self.initialized {
+            self.initialized = true;
+            if let Err(error) = self.restore_activation().await {
+                eprintln!("Bancha: ripristino non riuscito: {error}");
+            }
+        }
+    }
+
     async fn stop(&mut self) {
         self.deadline = None;
+        self.active_until = None;
         self.wake_timer.notify(1);
         let idle = self.idle.take();
         let suspend = self.suspend.take();
@@ -269,7 +376,29 @@ impl Control {
     async fn expire(&mut self) {
         if self.deadline.is_some_and(|deadline| deadline <= Instant::now()) {
             self.stop().await;
+            if let Err(error) = self.forget_activation() {
+                eprintln!("Bancha: {error}");
+            }
         }
+    }
+
+    fn current_power(&self) -> PowerState {
+        let remaining = self.deadline.map_or(0, |deadline| {
+            let duration = deadline.saturating_duration_since(Instant::now());
+            // A timed state cannot report 0 (indefinite) while awaiting release.
+            (duration.as_secs() + u64::from(duration.subsec_nanos() > 0)).max(1)
+        });
+        (
+            self.suspend.as_ref().map_or(OFF, Inhibitor::status),
+            self.idle.as_ref().map_or(OFF, Inhibitor::status),
+            self.keep_screen,
+            remaining,
+        )
+    }
+
+    fn current_details(&self) -> PowerDetails {
+        let (sleep, screen, keep_screen, remaining) = self.current_power();
+        (sleep, screen, keep_screen, remaining, self.last_duration)
     }
 }
 
@@ -315,28 +444,51 @@ impl Control {
         Ok(())
     }
 
-    fn power_state(&self) -> PowerState {
-        let remaining = self.deadline.map_or(0, |deadline| {
-            let duration = deadline.saturating_duration_since(Instant::now());
-            // A timed state cannot report 0 (indefinite) while awaiting release.
-            (duration.as_secs() + u64::from(duration.subsec_nanos() > 0)).max(1)
-        });
-        (
-            self.suspend.as_ref().map_or(OFF, Inhibitor::status),
-            self.idle.as_ref().map_or(OFF, Inhibitor::status),
-            self.keep_screen,
-            remaining,
-        )
+    async fn power_state(&mut self) -> PowerState {
+        self.initialize().await;
+        self.current_power()
     }
 
-    fn power_state_details(&self) -> PowerDetails {
-        let (sleep, screen, keep_screen, remaining) = self.power_state();
-        (sleep, screen, keep_screen, remaining, self.last_duration)
+    async fn power_state_details(&mut self) -> PowerDetails {
+        self.initialize().await;
+        self.current_details()
+    }
+
+    async fn restore_preference_enabled(&mut self) -> bool {
+        self.initialize().await;
+        self.startup != StartupPower::Disabled
+    }
+
+    async fn set_restore_preference(&mut self, keep: bool) -> fdo::Result<PowerDetails> {
+        if keep {
+            self.initialize().await;
+        }
+        // Opting out before initialization must not reacquire a saved inhibitor.
+        self.expire().await;
+        let next = if !keep {
+            StartupPower::Disabled
+        } else if self.suspend.is_none() {
+            StartupPower::Idle
+        } else {
+            self.active_until.map_or(StartupPower::Forever, StartupPower::Until)
+        };
+        self.save_startup(next).map_err(Self::startup_error)?;
+        self.initialized = true;
+        Ok(self.current_details())
+    }
+
+    async fn restore_power(&mut self) -> fdo::Result<PowerDetails> {
+        self.initialized = true;
+        self.restore_activation().await?;
+        Ok(self.current_details())
     }
 
     async fn set_power(&mut self, enabled: bool, duration_seconds: u64) -> fdo::Result<PowerState> {
         if duration_seconds > MAX_POWER_SECONDS {
             return Err(fdo::Error::InvalidArgs("Durata massima: 7 giorni".into()));
+        }
+        if enabled {
+            self.initialize().await;
         }
         self.expire().await;
         if enabled {
@@ -349,22 +501,38 @@ impl Control {
                 release(new_guard).await;
                 return Err(fdo::Error::Failed(format!("Impossibile salvare la durata: {error}")));
             }
+            let (deadline, active_until) = if duration_seconds == 0 {
+                (None, None)
+            } else {
+                (Some(Instant::now() + Duration::from_secs(duration_seconds)), Some(unix_seconds() + duration_seconds))
+            };
+            if self.startup != StartupPower::Disabled {
+                let next = active_until.map_or(StartupPower::Forever, StartupPower::Until);
+                if let Err(error) = self.save_startup(next) {
+                    release(new_guard).await;
+                    return Err(Self::startup_error(error));
+                }
+            }
+            self.active_until = active_until;
             if new_guard.is_some() {
                 self.suspend = new_guard;
             }
-            self.deadline = (duration_seconds > 0).then(|| Instant::now() + Duration::from_secs(duration_seconds));
+            self.deadline = deadline;
             self.wake_timer.notify(1);
             // Do not wait on a new idle portal request if the short timer has
             // already elapsed by the time the screen operation finishes.
             self.sync_screen().await;
             self.expire().await;
         } else {
+            self.initialized = true;
             self.stop().await;
+            self.forget_activation()?;
         }
-        Ok(self.power_state())
+        Ok(self.current_power())
     }
 
     async fn toggle_power(&mut self, duration_seconds: u64) -> fdo::Result<PowerState> {
+        self.initialize().await;
         self.expire().await;
         let enable = self.suspend.is_none();
         self.set_power(enable, duration_seconds).await
@@ -382,12 +550,14 @@ impl Control {
         if seconds > MAX_POWER_SECONDS {
             return Err(fdo::Error::InvalidArgs("Durata massima: 7 giorni".into()));
         }
+        self.initialize().await;
         self.remember_duration(seconds)
             .map_err(|error| fdo::Error::Failed(format!("Impossibile salvare la durata: {error}")))?;
-        Ok(self.power_state_details())
+        Ok(self.current_details())
     }
 
     async fn set_screen_preference(&mut self, keep: bool) -> fdo::Result<PowerState> {
+        self.initialize().await;
         self.expire().await;
         if self.keep_screen != keep {
             if let Some(dir) = &self.config_dir {
@@ -398,7 +568,7 @@ impl Control {
         }
         self.sync_screen().await;
         self.expire().await;
-        Ok(self.power_state())
+        Ok(self.current_power())
     }
 }
 
@@ -411,6 +581,7 @@ pub fn serve() -> Result<(), String> {
             .map_err(|e| e.to_string())?
             .build().await.map_err(|e| e.to_string())?;
         let handle = service.object_server().interface::<_, Control>(PATH).await.map_err(|e| e.to_string())?;
+        handle.get_mut().await.initialize().await;
         loop {
             let changes = wake.listen();
             let deadline = handle.get().await.deadline;
@@ -473,6 +644,18 @@ pub fn set_screen_preference(keep: bool) -> Result<PowerState, String> {
     call("SetScreenPreference", &(keep,))
 }
 
+pub fn restore_preference_enabled() -> Result<bool, String> {
+    call("RestorePreferenceEnabled", &())
+}
+
+pub fn set_restore_preference(keep: bool) -> Result<PowerDetails, String> {
+    call("SetRestorePreference", &(keep,))
+}
+
+pub fn restore_power() -> Result<PowerDetails, String> {
+    call("RestorePower", &())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -503,10 +686,10 @@ mod tests {
             control.idle = Some(stub());
             control.deadline = Some(Instant::now() + Duration::from_secs(60));
             control.expire().await;
-            assert_eq!(control.power_state(), (ACTIVE, ACTIVE, true, 60));
+            assert_eq!(control.current_power(), (ACTIVE, ACTIVE, true, 60));
             control.deadline = Some(Instant::now());
             control.expire().await;
-            assert_eq!(control.power_state(), (OFF, OFF, true, 0));
+            assert_eq!(control.current_power(), (OFF, OFF, true, 0));
         });
     }
 

@@ -1,6 +1,6 @@
 const invoke = window.__TAURI__.core.invoke;
 const controls = Object.fromEntries(["screen", "sleep", "duration", "duration-choice", "custom", "minutes",
-  "error", "status", "saved-custom", "cancel-duration", "restore-setting", "restore-power"].map(id => [id, document.getElementById(id)]));
+  "error", "status", "saved-custom", "cancel-duration", "restore-power"].map(id => [id, document.getElementById(id)]));
 
 let current = {screen: 0, sleep: 0, keep_screen: true, remaining_seconds: 0, last_duration_seconds: 0};
 let ready = false;
@@ -111,7 +111,6 @@ controls.screen.addEventListener("change", ({target}) => {
   return run("screen_preference", {keep: target.checked});
 });
 controls["restore-power"].addEventListener("change", ({target}) => {
-  if (controls["restore-setting"].hidden) { render(); return; }
   return run("restore_preference", {keep: target.checked});
 });
 document.addEventListener("visibilitychange", sync);
@@ -121,7 +120,6 @@ sync();
 // The same frontend ships in the Flatpak and the macOS app.
 invoke("platform").then(platform => {
   if (platform !== "macos") return;
-  controls["restore-setting"].hidden = false;
   document.querySelectorAll(".command input[readonly]").forEach(input => {
     input.value = input.value.replace(
       "flatpak run --command=bancha-cli io.github.bigimattia.Bancha",
