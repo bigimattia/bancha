@@ -4,6 +4,10 @@
       "label": "main", "title": "Bancha",
       "width": 550, "height": 470, "minWidth": 375, "minHeight": 420,
       "visible": false
+    }, {
+      "label": "duration-popup", "title": "Durata personalizzata", "url": "duration-popup.html",
+      "width": 308, "height": 210, "visible": false, "focus": false,
+      "decorations": false, "resizable": false, "skipTaskbar": true, "alwaysOnTop": true
     }]
   }
 }

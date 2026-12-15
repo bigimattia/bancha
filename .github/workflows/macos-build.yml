@@ -1,6 +1,8 @@
 name: Build Bancha for macOS
 
 on:
+  push:
+    branches: [sara/bancha-macos-restore]
   workflow_dispatch:
   workflow_call:
 
@@ -30,6 +32,8 @@ jobs:
             target/aarch64-apple-darwin/release
             target/x86_64-apple-darwin/release
           key: bancha-macos-v1-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+      - name: Test shared GUI controls
+        run: node app/tests/ui.cjs && node app/tests/duration-popup.cjs
       - name: Test the macOS CLI
         run: cargo test --locked -p keepawake-core
       - name: Package the universal app

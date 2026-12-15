@@ -46,3 +46,9 @@ select { color: var(--ink); background: var(--card); font: inherit; border: 1px 
 select:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 select:disabled { opacity: .50; }
 dialog h2 { margin: 0 0 .75rem; font-size: 1.1rem; }
+
+.duration-popup main { padding: 14px 16px; }
+.duration-popup h1 { font-size: 15px; }
+.duration-popup .command { margin-block: 8px; }
+.duration-popup .command input { height: 32px; }
+.duration-popup .dialog-actions { margin-top: 10px; }

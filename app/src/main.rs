@@ -14,6 +14,8 @@ struct State {
     keep_screen: bool,
     remaining_seconds: u64,
     last_duration_seconds: u64,
+    #[cfg(target_os = "macos")]
+    restore_power_on_launch: bool,
 }
 
 impl From<PowerDetails> for State {
@@ -26,6 +28,8 @@ impl From<PowerDetails> for State {
             keep_screen,
             remaining_seconds,
             last_duration_seconds,
+            #[cfg(target_os = "macos")]
+            restore_power_on_launch: keepawake_core::restore_preference_enabled().unwrap_or(false),
         }
     }
 }
@@ -72,6 +76,25 @@ async fn screen_preference(keep: bool) -> Result<State, String> {
 }
 
 #[tauri::command]
+async fn restore_preference(keep: bool) -> Result<State, String> {
+    #[cfg(target_os = "macos")]
+    return in_worker(move || keepawake_core::set_restore_preference(keep)).await;
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = keep;
+        Err("Impostazione disponibile solo su macOS".into())
+    }
+}
+
+#[tauri::command]
+fn close_duration_popup(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "duration-popup" {
+        return Err("Finestra non valida".into());
+    }
+    window.hide().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn platform() -> &'static str {
     std::env::consts::OS
 }
@@ -86,6 +109,8 @@ fn main() {
             power,
             duration_preference,
             screen_preference,
+            restore_preference,
+            close_duration_popup,
             platform
         ])
         .run(tauri::generate_context!())

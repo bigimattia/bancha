@@ -13,7 +13,7 @@ use std::{
     process::{Command, Stdio},
     sync::mpsc,
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 pub const OFF: u8 = 0;
@@ -99,6 +99,39 @@ impl Drop for Assertion {
     }
 }
 
+const RESTORE_FILE: &str = "restore-power";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StartupPower {
+    Disabled,
+    Idle,
+    Forever,
+    Until(u64),
+}
+
+impl StartupPower {
+    fn read(config: &Path) -> Self {
+        match fs::read_to_string(config.join(RESTORE_FILE)).as_deref().map(str::trim) {
+            Ok("idle") => Self::Idle,
+            Ok("forever") => Self::Forever,
+            Ok(value) => value.parse().map(Self::Until).unwrap_or(Self::Disabled),
+            Err(_) => Self::Disabled,
+        }
+    }
+
+    fn duration_at(self, now: u64) -> Option<u64> {
+        match self {
+            Self::Forever => Some(0),
+            Self::Until(end) => end.checked_sub(now).filter(|s| (1..=MAX_POWER_SECONDS).contains(s)),
+            Self::Disabled | Self::Idle => None,
+        }
+    }
+}
+
+fn unix_seconds() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
 struct Control {
     idle: Option<Assertion>,
     suspend: Option<Assertion>,
@@ -106,6 +139,8 @@ struct Control {
     keep_screen: bool,
     last_duration: u64,
     config: PathBuf,
+    startup: StartupPower,
+    active_until: Option<u64>,
 }
 
 impl Control {
@@ -122,7 +157,9 @@ impl Control {
             deadline: None,
             keep_screen,
             last_duration,
+            startup: StartupPower::read(&config),
             config,
+            active_until: None,
         }
     }
 
@@ -162,12 +199,39 @@ impl Control {
         self.idle = None;
         self.suspend = None;
         self.deadline = None;
+        self.active_until = None;
     }
 
     fn expire(&mut self) {
         if self.deadline.is_some_and(|end| end <= Instant::now()) {
             self.stop();
+            if self.startup != StartupPower::Disabled {
+                let _ = self.save_startup(StartupPower::Idle);
+            }
         }
+    }
+
+    fn save_startup(&mut self, next: StartupPower) -> Result<(), String> {
+        if next != self.startup {
+            let value = match next {
+                StartupPower::Disabled => "disabled".to_owned(),
+                StartupPower::Idle => "idle".to_owned(),
+                StartupPower::Forever => "forever".to_owned(),
+                StartupPower::Until(end) => end.to_string(),
+            };
+            self.save(RESTORE_FILE, value)?;
+            self.startup = next;
+        }
+        Ok(())
+    }
+
+    fn deactivate(&mut self) -> Result<(), String> {
+        // Release immediately even if the user's settings directory is unwritable.
+        self.stop();
+        if self.startup != StartupPower::Disabled {
+            self.save_startup(StartupPower::Idle)?;
+        }
+        Ok(())
     }
 
     fn sync_screen(&mut self) {
@@ -181,12 +245,36 @@ impl Control {
     }
 
     fn enable(&mut self, seconds: u64) -> Result<(), String> {
+        self.activate(seconds, (seconds != 0).then(|| unix_seconds() + seconds), false)
+    }
+
+    fn restore(&mut self) -> Result<(), String> {
+        if self.suspend.is_some() {
+            return Ok(());
+        }
+        if let Some(seconds) = self.startup.duration_at(unix_seconds()) {
+            let until = match self.startup {
+                StartupPower::Until(end) => Some(end),
+                _ => None,
+            };
+            self.activate(seconds, until, true)?;
+        }
+        Ok(())
+    }
+
+    fn activate(&mut self, seconds: u64, until: Option<u64>, restoring: bool) -> Result<(), String> {
         let guard = if self.suspend.is_none() {
             Some(Assertion::acquire(false)?)
         } else {
             None
         };
-        self.remember(seconds)?;
+        if !restoring {
+            self.remember(seconds)?;
+            if self.startup != StartupPower::Disabled {
+                self.save_startup(until.map_or(StartupPower::Forever, StartupPower::Until))?;
+            }
+        }
+        self.active_until = until;
         if guard.is_some() {
             self.suspend = guard;
         }
@@ -213,12 +301,26 @@ impl Control {
         self.expire();
         match line.split_ascii_whitespace().collect::<Vec<_>>().as_slice() {
             ["status"] => {}
-            ["off"] => self.stop(),
+            ["off"] => self.deactivate()?,
+            ["quit"] => self.stop(),
+            ["restore"] => self.restore()?,
+            ["restore-preference", value @ ("0" | "1")] => {
+                let next = if *value == "0" {
+                    StartupPower::Disabled
+                } else if self.startup != StartupPower::Disabled {
+                    self.startup
+                } else if self.suspend.is_some() {
+                    self.active_until.map_or(StartupPower::Forever, StartupPower::Until)
+                } else {
+                    StartupPower::Idle
+                };
+                self.save_startup(next)?;
+            }
             ["on"] => self.enable(self.last_duration)?,
             ["on", secs] => self.enable(parse_secs(secs)?)?,
             ["toggle"] => {
                 if self.suspend.is_some() {
-                    self.stop();
+                    self.deactivate()?;
                 } else {
                     self.enable(self.last_duration)?;
                 }
@@ -226,7 +328,7 @@ impl Control {
             ["toggle", secs] => {
                 let seconds = parse_secs(secs)?;
                 if self.suspend.is_some() {
-                    self.stop();
+                    self.deactivate()?;
                 } else {
                     self.enable(seconds)?;
                 }
@@ -488,4 +590,33 @@ pub fn set_duration_preference(seconds: u64) -> Result<PowerDetails, String> {
 }
 pub fn set_screen_preference(keep: bool) -> Result<PowerState, String> {
     call(if keep { "screen 1" } else { "screen 0" }).map(state)
+}
+
+pub fn restore_power() -> Result<PowerDetails, String> {
+    call("restore")
+}
+pub fn release_for_exit() -> Result<(), String> {
+    call("quit").map(|_| ())
+}
+pub fn restore_preference_enabled() -> Result<bool, String> {
+    Ok(StartupPower::read(&config()?) != StartupPower::Disabled)
+}
+pub fn set_restore_preference(keep: bool) -> Result<PowerDetails, String> {
+    call(if keep { "restore-preference 1" } else { "restore-preference 0" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restart_does_not_extend_a_timer() {
+        assert_eq!(StartupPower::Disabled.duration_at(100), None);
+        assert_eq!(StartupPower::Idle.duration_at(100), None);
+        assert_eq!(StartupPower::Forever.duration_at(100), Some(0));
+        assert_eq!(StartupPower::Until(3600).duration_at(1000), Some(2600));
+        assert_eq!(StartupPower::Until(3600).duration_at(3600), None);
+        assert_eq!(StartupPower::Until(3600).duration_at(3601), None);
+        assert_eq!(StartupPower::Until(u64::MAX).duration_at(1), None);
+    }
 }

@@ -42,3 +42,37 @@ if pmset -g assertions | grep -Eq 'Bancha: (awake|screen)'; then
   echo "Bancha did not release its assertions, or another instance was already active." >&2
   exit 1
 fi
+
+# Exercise the packaged CLI and a fresh helper using an isolated login profile.
+check 'restore=off' settings restore
+check 'restore=on' settings restore on
+check 'power=on screen=on keep-screen=on remaining=forever' power on forever
+config="$HOME/Library/Application Support/io.github.bigimattia.Bancha"
+[[ $(cat "$config/restore-power") == forever ]]
+check 'power=off screen=off keep-screen=on remaining=-' power off
+[[ $(cat "$config/restore-power") == idle ]]
+check 'restore=off' settings restore off
+
+export HOME="$tmp/restart"
+config="$HOME/Library/Application Support/io.github.bigimattia.Bancha"
+mkdir -p "$config"
+now=$(date +%s)
+printf '%s\n' "$((now + 90))" > "$config/restore-power"
+printf '3600\n' > "$config/last-duration"
+check 'restore=on' settings restore
+check 'power=off screen=off keep-screen=on remaining=-' status
+restored=$("$BANCHA_CLI" power restore)
+[[ "$restored" =~ ^power=on\ screen=on\ keep-screen=on\ remaining=([0-9]+)s$ ]]
+remaining=${BASH_REMATCH[1]}
+[[ "$remaining" -gt 0 && "$remaining" -le 90 ]]
+[[ $(cat "$config/restore-power") == "$((now + 90))" ]]
+[[ $(cat "$config/last-duration") == 3600 ]]
+check 'power=off screen=off keep-screen=on remaining=-' power off
+check 'power=off screen=off keep-screen=on remaining=-' power restore
+
+export HOME="$tmp/expired"
+config="$HOME/Library/Application Support/io.github.bigimattia.Bancha"
+mkdir -p "$config"
+printf '%s\n' "$((now - 1))" > "$config/restore-power"
+check 'restore=on' settings restore
+check 'power=off screen=off keep-screen=on remaining=-' power restore

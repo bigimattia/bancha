@@ -1,6 +1,6 @@
 const invoke = window.__TAURI__.core.invoke;
 const controls = Object.fromEntries(["screen", "sleep", "duration", "duration-choice", "custom", "minutes",
-  "error", "status", "saved-custom", "cancel-duration"].map(id => [id, document.getElementById(id)]));
+  "error", "status", "saved-custom", "cancel-duration", "restore-setting", "restore-power"].map(id => [id, document.getElementById(id)]));
 
 let current = {screen: 0, sleep: 0, keep_screen: true, remaining_seconds: 0, last_duration_seconds: 0};
 let ready = false;
@@ -21,6 +21,8 @@ function render() {
   controls.screen.checked = current.keep_screen;
   controls.sleep.disabled = !ready || busy || controls.duration.open;
   controls.screen.disabled = !ready || busy || current.sleep === 0;
+  controls["restore-power"].checked = current.restore_power_on_launch === true;
+  controls["restore-power"].disabled = !ready || busy;
   const picker = controls["duration-choice"];
   const saved = current.last_duration_seconds;
   const custom = saved !== 0 && saved !== 3600;
@@ -108,6 +110,10 @@ controls.screen.addEventListener("change", ({target}) => {
   if (current.sleep === 0) { render(); return; }
   return run("screen_preference", {keep: target.checked});
 });
+controls["restore-power"].addEventListener("change", ({target}) => {
+  if (controls["restore-setting"].hidden) { render(); return; }
+  return run("restore_preference", {keep: target.checked});
+});
 document.addEventListener("visibilitychange", sync);
 setInterval(sync, 1500);
 sync();
@@ -115,6 +121,7 @@ sync();
 // The same frontend ships in the Flatpak and the macOS app.
 invoke("platform").then(platform => {
   if (platform !== "macos") return;
+  controls["restore-setting"].hidden = false;
   document.querySelectorAll(".command input[readonly]").forEach(input => {
     input.value = input.value.replace(
       "flatpak run --command=bancha-cli io.github.bigimattia.Bancha",

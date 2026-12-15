@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Durata personalizzata</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="duration-popup.js"></script>
+</head>
+<body class="duration-popup">
+  <main>
+    <h1>Durata personalizzata</h1>
+    <form id="duration-form">
+      <label class="command">Minuti (da 1 a 10080)
+        <input id="duration-minutes" type="number" min="1" max="10080" step="1" value="60" required disabled>
+      </label>
+      <p class="hint">Vale dalla prossima attivazione.</p>
+      <div class="dialog-actions">
+        <button type="button" id="duration-cancel">Annulla</button>
+        <button type="submit" id="duration-save" disabled>Salva</button>
+      </div>
+      <p id="duration-error" class="error" role="alert" hidden></p>
+    </form>
+  </main>
+</body>
+</html>

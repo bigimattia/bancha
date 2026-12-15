@@ -36,6 +36,12 @@
         <span><strong>Mantieni acceso lo schermo</strong><small>Solo quando «PC attivo» è acceso.</small></span>
         <input id="screen" type="checkbox" role="switch" disabled>
       </label>
+      <div id="restore-setting" hidden>
+        <label class="row">
+          <span><strong>Ripristina «PC attivo» all’avvio</strong><small>Riprende il timer solo se non è ancora scaduto.</small></span>
+          <input id="restore-power" type="checkbox" role="switch" disabled>
+        </label>
+      </div>
       <p class="hint">Aggiungi questi comandi alle scorciatoie personalizzate del desktop e associa i tasti che preferisci.</p>
       <label class="command">Attiva con l’ultima durata o disattiva<input type="text" readonly value="flatpak run --command=bancha-cli io.github.bigimattia.Bancha power toggle"></label>
       <label class="command">Disattiva<input type="text" readonly value="flatpak run --command=bancha-cli io.github.bigimattia.Bancha power off"></label>

@@ -1,11 +1,12 @@
 use keepawake_core::{
-    read_power_details, set_duration_preference, set_power, toggle_power_remembered, PowerDetails,
+    read_power_details, release_for_exit, restore_power, set_duration_preference, toggle_power_remembered,
+    PowerDetails,
 };
 use tauri::{
     image::Image,
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
-    App, AppHandle, Manager, WindowEvent, Wry,
+    App, AppHandle, Manager, PhysicalPosition, Position, Size, WindowEvent, Wry,
 };
 
 // The tea bowl, leaf and saucer follow the Linux Bancha mark. Keep the
@@ -110,6 +111,29 @@ fn show_preferences(app: &AppHandle) {
     }
 }
 
+fn show_duration_popup(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("duration-popup") else {
+        return;
+    };
+    if let Some(rect) = app.tray_by_id("bancha").and_then(|tray| tray.rect().ok().flatten()) {
+        // The tray backend reports a physical rectangle, including on Retina screens.
+        if let (Position::Physical(point), Size::Physical(icon)) = (rect.position, rect.size) {
+            if let Ok(Some(monitor)) = window.monitor_from_point(f64::from(point.x), f64::from(point.y)) {
+                let scale = monitor.scale_factor();
+                let width = (308.0 * scale).round() as i32;
+                let origin = monitor.position().x;
+                let margin = (6.0 * scale).round() as i32;
+                let right = (origin + monitor.size().width as i32 - width - margin).max(origin + margin);
+                let x = (point.x + icon.width as i32 / 2 - width / 2).clamp(origin + margin, right);
+                let y = point.y + icon.height as i32 + margin;
+                let _ = window.set_position(PhysicalPosition::new(x, y));
+            }
+        }
+    }
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
 pub(super) fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
     if let Some(window) = app.get_webview_window("main") {
@@ -119,6 +143,17 @@ pub(super) fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
                 api.prevent_close();
                 let _ = stay.hide();
             }
+        });
+    }
+    if let Some(popup) = app.get_webview_window("duration-popup") {
+        let dismiss = popup.clone();
+        popup.on_window_event(move |event| match event {
+            WindowEvent::Focused(false) => { let _ = dismiss.hide(); }
+            WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                let _ = dismiss.hide();
+            }
+            _ => {}
         });
     }
     let title = MenuItem::with_id(app, "status", "Connessione a Bancha…", false, None::<&str>)?;
@@ -149,7 +184,8 @@ pub(super) fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
             }
         })
         .on_menu_event(move |app, event| match event.id().as_ref() {
-            "preferences" | "custom" => show_preferences(app),
+            "preferences" => show_preferences(app),
+            "custom" => show_duration_popup(app),
             "forever" | "hour" | "quit" => {
                 let _ = send.send(event.id().as_ref().to_string());
             }
@@ -168,14 +204,18 @@ pub(super) fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
             tray,
         };
         let mut previous = None;
-        contents.refresh(read_power_details(), &mut previous);
+        let first = match keepawake_core::restore_preference_enabled() {
+            Ok(true) => restore_power(),
+            _ => read_power_details(),
+        };
+        contents.refresh(first, &mut previous);
         loop {
             let result = match receive.recv_timeout(std::time::Duration::from_secs(2)) {
                 Ok(command) => match command.as_str() {
                     "toggle" => toggle_power_remembered().and_then(|_| read_power_details()),
                     "forever" => set_duration_preference(0),
                     "hour" => set_duration_preference(3600),
-                    "quit" => match set_power(false, 0) {
+                    "quit" => match release_for_exit() {
                         Ok(_) => {
                             handle.exit(0);
                             break;

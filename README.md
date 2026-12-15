@@ -1,14 +1,14 @@
 # Bancha
 
-Bancha prende il nome dal tè verde giapponese di tutti i giorni. È una piccola utility Rust per macOS e Linux Wayland. **PC attivo** chiede al desktop di non sospendersi per un’ora, per una durata personalizzata o senza scadenza. La preferenza **Tieni acceso lo schermo** ha effetto solo mentre PC attivo è acceso. La finestra Tauri, la CLI e l’applet COSMIC usano lo stesso servizio D-Bus: non serve lasciare la finestra aperta. All’avvio del servizio è tutto disattivato; la preferenza schermo viene salvata, i blocchi e i timer no. Su Linux funziona solo su Wayland. Su macOS usa un backend nativo separato.
+Bancha prende il nome dal tè verde giapponese di tutti i giorni. È una piccola utility Rust per macOS e Linux Wayland. **PC attivo** chiede al desktop di non sospendersi per un’ora, per una durata personalizzata o senza scadenza. La preferenza **Tieni acceso lo schermo** ha effetto solo mentre PC attivo è acceso. La finestra e la CLI condividono lo stesso stato: non serve lasciare la finestra aperta. Su Linux i pannelli usano lo stesso servizio D-Bus e i blocchi non vengono ripristinati all’avvio. Su macOS si usa un backend nativo separato.
 
 ## macOS (Apple Silicon e Intel)
 
-Bancha apre una tazza nella **barra dei menu**, senza occupare il Dock. Un clic sulla tazza attiva o disattiva il blocco; la tazza piena indica che è attivo. Con il tasto destro apri il menu con stato, durata predefinita e preferenze. Cambiare la durata non altera il timer già in corso. Chiudere la finestra non interrompe il timer. **Esci da Bancha** rilascia entrambi i blocchi ed esce dal menu.
+Bancha apre una tazza nella **barra dei menu**, senza occupare il Dock. Un clic sulla tazza attiva o disattiva il blocco; la tazza piena indica che è attivo. Con il tasto destro apri il menu con stato, durata predefinita e preferenze. In **Durata predefinita → Personalizza…** puoi inserire i minuti direttamente dalla barra dei menu. Cambiare la durata non altera il timer già in corso. Chiudere la finestra non interrompe il timer. **Esci da Bancha** rilascia entrambi i blocchi ed esce dal menu.
 
 L’app e la CLI usano lo stesso servizio locale e lo stesso timer, anche se la GUI non è aperta. Su macOS Bancha usa IOKit, non D-Bus: impedisce la sospensione automatica da inattività e, se richiesto, lo spegnimento automatico del display. Non forza il risveglio dello schermo, non blocca la sospensione manuale né la chiusura del coperchio. La preferenza schermo è ON al primo avvio, resta salvata quando disattivi «PC attivo» e ha effetto solo quando lo attivi.
 
-Scarica `bancha-*-macos-universal.zip` dalle [Release](https://github.com/bigimattia/bancha/releases), estrailo e sposta `Bancha.app` in Applicazioni. La build privata è firmata ad hoc, non notarizzata: se hai scaricato il pacchetto da questa fonte e macOS lo blocca, usa **Impostazioni di Sistema → Privacy e Sicurezza → Apri comunque** ([istruzioni Apple](https://support.apple.com/it-it/102445)). Nessun servizio parte automaticamente al login.
+Scarica `bancha-*-macos-universal.zip` dalle [Release](https://github.com/bigimattia/bancha/releases), estrailo e sposta `Bancha.app` in Applicazioni. La build privata è firmata ad hoc, non notarizzata: se hai scaricato il pacchetto da questa fonte e macOS lo blocca, usa **Impostazioni di Sistema → Privacy e Sicurezza → Apri comunque** ([istruzioni Apple](https://support.apple.com/it-it/102445)). Per aprire Bancha all’accesso, aggiungi l’app agli **Elementi di login** di macOS. Separatamente, in **Impostazioni → Ripristina «PC attivo» all’avvio** puoi scegliere se riattivare lo stato precedente quando si apre Bancha. L’opzione è disattivata di default. Se il timer è ancora valido, riprende dalla scadenza originale; se è scaduto, Bancha resta disattivata. **Esci da Bancha** rilascia il blocco subito, ma non dimentica lo stato; per dimenticarlo, disattiva **PC attivo** prima di uscire.
 
 ```sh
 bancha() { /Applications/Bancha.app/Contents/MacOS/bancha-cli "$@"; }
@@ -16,6 +16,10 @@ bancha status
 bancha power toggle 1h
 bancha power off
 bancha settings screen on
+bancha settings restore on  # Abilita il ripristino all’apertura dell’app
+bancha settings restore     # Mostra la preferenza
+bancha settings restore off # Disabilita il ripristino
+bancha power restore        # Ripristina esplicitamente senza aprire l’app
 ```
 
 Per compilare sul Mac con gli strumenti Xcode e Rust stabile:

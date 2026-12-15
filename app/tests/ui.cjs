@@ -16,7 +16,8 @@ function element() {
 async function test(platform) {
   const elements = Object.fromEntries(
     ["screen", "sleep", "duration", "duration-choice", "custom", "minutes",
-      "error", "status", "saved-custom", "cancel-duration"].map(id => [id, element()]));
+      "error", "status", "saved-custom", "cancel-duration", "restore-setting", "restore-power"].map(id => [id, element()]));
+  elements["restore-setting"].hidden = true;
   const commands = ["toggle", "off"].map(action => ({
     value: `flatpak run --command=bancha-cli io.github.bigimattia.Bancha power ${action}`,
   }));
@@ -39,6 +40,8 @@ async function test(platform) {
     } else if (command === "screen_preference") {
       saved.keep_screen = args.keep;
       saved.screen = Number(saved.keep_screen && saved.sleep > 0);
+    } else if (command === "restore_preference") {
+      saved.restore_power_on_launch = args.keep;
     } else throw new Error(command);
     return { ...saved };
   };
@@ -63,6 +66,18 @@ async function test(platform) {
   assert.equal(elements.screen.checked, true);
   await change("screen", false);
   assert.equal(calls.length, 0);
+  assert.equal(elements["restore-setting"].hidden, platform !== "macos");
+  assert.equal(elements["restore-power"].checked, false);
+  await change("restore-power", true);
+  if (platform === "macos") {
+    assert.deepEqual(calls.at(-1), ["restore_preference", {keep: true}]);
+    assert.equal(elements["restore-power"].checked, true);
+    assert.equal(saved.sleep, 0);
+    await change("restore-power", false);
+    assert.equal(elements["restore-power"].checked, false);
+  } else {
+    assert.equal(calls.length, 0);
+  }
   await change("sleep", true);
   assert.match(elements.error.textContent, /Portale non disponibile/);
   assert.equal(saved.last_duration_seconds, 0);
