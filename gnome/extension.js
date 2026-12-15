@@ -31,34 +31,52 @@ export default class BanchaExtension extends Extension {
     enable() {
         this._lifetime = new Gio.Cancellable();
         this._button = new PanelMenu.Button(0.5, 'Bancha');
-        this._button.add_child(new St.Icon({
+        this._icon = new St.Icon({
             gicon: new Gio.FileIcon({file: this.dir.get_child('icon.png')}),
             style_class: 'system-status-icon',
-        }));
+            opacity: 140,
+        });
+        this._button.add_child(this._icon);
+        this._summary = new PopupMenu.PopupMenuItem('PC attivo · …', {reactive: false});
+        this._button.menu.addMenuItem(this._summary);
         this._status = new PopupMenu.PopupMenuItem('', {reactive: false});
         this._status.hide();
-        this._power = new PopupMenu.PopupSubMenuMenuItem('PC attivo · …');
-        this._button.menu.addMenuItem(this._power);
-        this._power.menu.addAction('1 ora', () => this._setPower(true, 3600));
-        this._power.menu.addAction('Senza scadenza', () => this._setPower(true, 0));
-        this._power.menu.addAction('Durata personalizzata…', () => this._askDuration());
-        this._off = this._power.menu.addAction('Disattiva', () => this._setPower(false, 0));
-        this._off.setSensitive(false);
+        const duration = new PopupMenu.PopupSubMenuMenuItem('Durata predefinita');
+        this._button.menu.addMenuItem(duration);
+        this._presets = [
+            duration.menu.addAction('Senza scadenza', () => this._setDuration(0)),
+            duration.menu.addAction('1 ora', () => this._setDuration(3600)),
+            duration.menu.addAction('Personalizzata…', () => this._askDuration()),
+        ];
+        this._button.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         this._button.menu.addMenuItem(this._status);
-        this._open = this._button.menu.addAction('Apri app', () => this._run('OpenApp', null, true));
-        this._button.menu.connect('open-state-changed', (_, open) => {
-            if (open) {
-                this._status.hide();
-                this._run('PowerState', null, true);
-                this._poll = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
-                    this._run('PowerState', null, false);
-                    return GLib.SOURCE_CONTINUE;
-                });
-            } else {
-                this._stopPoll();
+        this._open = this._button.menu.addAction('Preferenze…', () => this._run('OpenApp', null, true));
+        this._button.connect('captured-event', (_, event) => {
+            if (![Clutter.EventType.BUTTON_PRESS, Clutter.EventType.BUTTON_RELEASE].includes(event.type()))
+                return Clutter.EVENT_PROPAGATE;
+            const button = event.get_button();
+            if (button !== 1 && button !== 3)
+                return Clutter.EVENT_PROPAGATE;
+            if (event.type() === Clutter.EventType.BUTTON_RELEASE) {
+                if (button === 3 || (event.get_state() & Clutter.ModifierType.CONTROL_MASK))
+                    this._button.menu.toggle();
+                else {
+                    this._button.menu.close();
+                    this._run('TogglePowerRemembered', null, true);
+                }
             }
+            return Clutter.EVENT_STOP;
+        });
+        this._button.menu.connect('open-state-changed', (_, open) => {
+            if (open)
+                this._run('PowerStateDetails', null, false);
         });
         Main.panel.addToStatusArea(this.uuid, this._button);
+        this._run('PowerStateDetails', null, false);
+        this._poll = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 5, () => {
+            this._run('PowerStateDetails', null, false);
+            return GLib.SOURCE_CONTINUE;
+        });
     }
 
     _stopPoll() {
@@ -68,8 +86,8 @@ export default class BanchaExtension extends Extension {
         }
     }
 
-    _setPower(enabled, seconds) {
-        this._run('SetPower', new GLib.Variant('(bt)', [enabled, seconds]), true);
+    _setDuration(seconds) {
+        this._run('SetDurationPreference', new GLib.Variant('(t)', [seconds]), true);
     }
 
     _askDuration() {
@@ -81,8 +99,9 @@ export default class BanchaExtension extends Extension {
         this._dialog = dialog;
         const entry = new St.Entry({hint_text: 'Minuti', can_focus: true,
             style_class: 'modal-dialog-password-entry'});
+        entry.set_text(String(Math.max(1, Math.ceil((this._duration || 3600) / 60))));
         const error = new St.Label({text: ''});
-        dialog.contentLayout.add_child(new St.Label({text: 'Per quanti minuti lasciare attivo il PC?'}));
+        dialog.contentLayout.add_child(new St.Label({text: 'Durata della prossima attivazione (minuti)'}));
         dialog.contentLayout.add_child(entry);
         dialog.contentLayout.add_child(error);
         const confirm = () => {
@@ -90,15 +109,15 @@ export default class BanchaExtension extends Extension {
             const minutes = Number(text);
             if (!/^\d+$/.test(text) || !Number.isSafeInteger(minutes) ||
                 minutes < 1 || minutes > 10080) {
-                error.text = 'Inserisci un numero intero positivo di minuti.';
+                error.text = 'Inserisci un numero da 1 a 10080.';
                 return;
             }
             dialog.close();
-            this._setPower(true, minutes * 60);
+            this._setDuration(minutes * 60);
         };
         dialog.setButtons([
             {label: 'Annulla', action: () => dialog.close(), key: Clutter.KEY_Escape},
-            {label: 'Attiva', action: confirm, default: true},
+            {label: 'Salva', action: confirm, default: true},
         ]);
         dialog.setInitialKeyFocus(entry);
         entry.clutter_text.connect('activate', confirm);
@@ -113,9 +132,9 @@ export default class BanchaExtension extends Extension {
     }
 
     _updatePower(state) {
-        const [suspend, screen, screenPreference, remaining] = state;
+        const [suspend, screen, screenPreference, remaining, duration] = state;
         const seconds = Number(remaining);
-        if (state.length !== 4 || ![0, 1, 2].includes(suspend) ||
+        if (![4, 5].includes(state.length) || ![0, 1, 2].includes(suspend) ||
             ![0, 1, 2].includes(screen) || typeof screenPreference !== 'boolean' ||
             !['number', 'bigint'].includes(typeof remaining) || !Number.isSafeInteger(seconds) || seconds < 0)
             throw new Error('Risposta di stato non valida');
@@ -132,7 +151,14 @@ export default class BanchaExtension extends Extension {
                 label += ' · senza scadenza';
             }
         }
-        this._power.label.text = label;
+        this._summary.label.text = label;
+        this._icon.opacity = suspend === OFF ? 140 : suspend === REQUESTED ? 195 : 255;
+        if (duration !== undefined) {
+            this._duration = Number(duration);
+            const index = this._duration === 0 ? 0 : this._duration === 3600 ? 1 : 2;
+            this._presets.forEach((item, i) => item.setOrnament(
+                i === index ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE));
+        }
     }
 
     async _run(method, args, showErrors) {
@@ -140,16 +166,13 @@ export default class BanchaExtension extends Extension {
         if (!lifetime)
             return;
         if (this._busy) {
-            if (method !== 'PowerState')
+            if (method !== 'PowerStateDetails')
                 this._pending = [method, args, showErrors];
             return;
         }
         this._busy = true;
-        if (method !== 'PowerState')
+        if (method !== 'PowerStateDetails')
             this._open.setSensitive(false);
-        // Background polling leaves the submenu open. Only explicit changes lock it.
-        if (method === 'SetPower')
-            this._power.setSensitive(false);
         try {
             const result = await call(method, args, lifetime);
             if (this._lifetime !== lifetime)
@@ -166,9 +189,10 @@ export default class BanchaExtension extends Extension {
         } catch (error) {
             if (this._lifetime !== lifetime)
                 return;
-            if (method === 'PowerState') {
+            if (method === 'PowerStateDetails') {
                 this._known = false;
-                this._power.label.text = 'PC attivo · stato non disponibile';
+                this._summary.label.text = 'PC attivo · stato non disponibile';
+                this._icon.opacity = 140;
                 if (!this._actionFailed) {
                     this._status.label.text = 'Servizio Bancha non disponibile';
                     this._status.show();
@@ -180,8 +204,6 @@ export default class BanchaExtension extends Extension {
             }
         } finally {
             if (this._lifetime === lifetime) {
-                this._off.setSensitive(this._known && this._active);
-                this._power.setSensitive(true);
                 this._open.setSensitive(true);
                 this._busy = false;
                 const pending = this._pending;
@@ -201,6 +223,6 @@ export default class BanchaExtension extends Extension {
         this._dialog?.destroy();
         this._dialog = null;
         this._button?.destroy();
-        this._button = this._status = this._power = this._off = this._open = null;
+        this._button = this._status = this._summary = this._open = this._presets = this._icon = null;
     }
 }

@@ -1,16 +1,20 @@
 use std::time::Duration;
 
 use cosmic::iced::platform_specific::shell::wayland::commands::popup::{destroy_popup, get_popup};
-use cosmic::iced::{Limits, Subscription, time, window::Id};
+use cosmic::iced::{time, window::Id, Limits, Subscription};
 use cosmic::prelude::*;
 use cosmic::widget;
-use keepawake_core::{OFF, PowerDetails, REQUESTED, open_app, read_power_details, set_power};
+use keepawake_core::{
+    open_app, read_power_details, set_duration_preference, toggle_power_remembered, PowerDetails,
+    OFF, REQUESTED,
+};
 
 #[derive(Debug, Clone)]
 enum Message {
     Pop,
     Closed(Id),
-    Toggle(bool),
+    Toggle,
+    Durations,
     Duration(u64),
     Custom,
     Minutes(String),
@@ -38,6 +42,7 @@ struct Awake {
     page: Page,
     minutes: String,
     busy: bool,
+    pending_toggle: bool,
     known: bool,
     error: Option<String>,
     action_error: bool,
@@ -45,8 +50,11 @@ struct Awake {
 
 impl Awake {
     fn status(&self) -> String {
-        if !self.known || self.power.0 == OFF {
-            return "PC attivo".into();
+        if !self.known {
+            return "Stato non disponibile".into();
+        }
+        if self.power.0 == OFF {
+            return "PC attivo · no".into();
         }
         let duration = if self.power.3 == 0 {
             "senza scadenza".into()
@@ -92,51 +100,64 @@ impl cosmic::Application for Awake {
         (
             Self {
                 core,
+                busy: true,
                 ..Self::default()
             },
-            Task::none(),
+            call(false, read_power_details),
         )
     }
 
     fn view(&self) -> Element<'_, Message> {
-        self.core
+        let icon = self
+            .core
             .applet
             .icon_button_from_handle(widget::icon::from_raster_bytes(
                 include_bytes!("../../packaging/io.github.bigimattia.Bancha.png").as_slice(),
             ))
-            .on_press(Message::Pop)
+            .on_press(Message::Toggle);
+        let icon = if self.known && self.power.0 != OFF {
+            icon.class(cosmic::theme::Button::Suggested)
+        } else {
+            icon
+        };
+        cosmic::iced::widget::mouse_area(icon)
+            .on_right_press(Message::Pop)
             .into()
     }
 
     fn view_window(&self, _: Id) -> Element<'_, Message> {
         let content = widget::list_column().add(widget::text("Bancha"));
         let mut content = match self.page {
-            Page::Main => {
-                let toggle = widget::toggler(self.known && self.power.0 != OFF);
-                let toggle = if self.busy || !self.known {
-                    toggle
-                } else {
-                    toggle.on_toggle(Message::Toggle)
-                };
-                content
-                    .add(widget::settings::item(self.status(), toggle))
-                    .add(widget::button::standard("Apri app").on_press(Message::OpenApp))
-            }
+            Page::Main => content
+                .add(widget::text(self.status()))
+                .add(widget::button::standard("Durata predefinita…").on_press(Message::Durations))
+                .add(widget::button::standard("Preferenze…").on_press(Message::OpenApp)),
             Page::Duration => {
                 let previous = self.power.4;
                 let mark = |seconds, label: &str| {
-                    if previous == seconds { format!("✓ {label}") } else { label.to_owned() }
+                    if previous == seconds {
+                        format!("✓ {label}")
+                    } else {
+                        label.to_owned()
+                    }
                 };
                 let mut options = content
-                    .add(widget::text("Per quanto tempo?"))
-                    .add(widget::button::standard(mark("1 ora"))
-                        .on_press(Message::Duration(3600)))
-                    .add(widget::button::standard(mark(0, "Senza scadenza"))
-                        .on_press(Message::Duration(0)));
+                    .add(widget::text("Durata alla prossima attivazione"))
+                    .add(
+                        widget::button::standard(mark(3600, "1 ora"))
+                            .on_press(Message::Duration(3600)),
+                    )
+                    .add(
+                        widget::button::standard(mark(0, "Senza scadenza"))
+                            .on_press(Message::Duration(0)),
+                    );
                 if previous != 0 && previous != 3600 {
                     options = options.add(
-                        widget::button::standard(format!("✓ Personalizzata: {}", duration_label(previous)))
-                            .on_press(Message::Duration(previous)),
+                        widget::button::standard(format!(
+                            "✓ Personalizzata: {}",
+                            duration_label(previous)
+                        ))
+                        .on_press(Message::Duration(previous)),
                     );
                 }
                 options
@@ -145,7 +166,7 @@ impl cosmic::Application for Awake {
             }
             Page::Custom => {
                 let enabled = self.custom_seconds().is_some() && self.known && !self.busy;
-                let apply = widget::button::standard("Attiva");
+                let apply = widget::button::standard("Salva durata");
                 let apply = if enabled {
                     apply.on_press(Message::ApplyCustom)
                 } else {
@@ -173,11 +194,7 @@ impl cosmic::Application for Awake {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        if self.popup.is_some() {
-            time::every(Duration::from_secs(1)).map(|_| Message::Refresh)
-        } else {
-            Subscription::none()
-        }
+        time::every(Duration::from_secs(2)).map(|_| Message::Refresh)
     }
 
     fn update(&mut self, message: Message) -> Task<cosmic::Action<Message>> {
@@ -196,7 +213,6 @@ impl cosmic::Application for Awake {
                     settings.positioner.size_limits =
                         Limits::NONE.min_width(310.0).max_width(420.0);
                     self.popup = Some(id);
-                    self.known = false;
                     if self.busy {
                         return get_popup(settings);
                     }
@@ -213,21 +229,30 @@ impl cosmic::Application for Awake {
                 self.busy = true;
                 return call(false, read_power_details);
             }
-            Message::Toggle(true) if !self.busy && self.known && self.power.0 == OFF => {
-                self.page = Page::Duration;
-            }
-            Message::Toggle(false) if !self.busy && self.known && self.power.0 != OFF => {
+            Message::Toggle => {
+                if self.busy {
+                    self.pending_toggle = !self.pending_toggle;
+                    return Task::none();
+                }
                 self.busy = true;
-                return call(true, || set_power_and_read(false, 0));
+                return call(true, || {
+                    toggle_power_remembered()?;
+                    read_power_details()
+                });
             }
+            Message::Durations => self.page = Page::Duration,
             Message::Duration(seconds) if !self.busy && self.known => {
                 self.page = Page::Main;
                 self.busy = true;
-                return call(true, move || set_power_and_read(true, seconds));
+                return call(true, move || set_duration_preference(seconds));
             }
             Message::Custom => {
                 let previous = self.power.4;
-                let minutes = if previous == 0 { 60 } else { previous.div_ceil(60) };
+                let minutes = if previous == 0 {
+                    60
+                } else {
+                    previous.div_ceil(60)
+                };
                 self.minutes = minutes.to_string();
                 self.page = Page::Custom;
             }
@@ -236,7 +261,7 @@ impl cosmic::Application for Awake {
                 if let Some(seconds) = self.custom_seconds() {
                     self.page = Page::Main;
                     self.busy = true;
-                    return call(true, move || set_power_and_read(true, seconds));
+                    return call(true, move || set_duration_preference(seconds));
                 }
             }
             Message::Back => {
@@ -281,6 +306,9 @@ impl cosmic::Application for Awake {
                         self.action_error = write;
                     }
                 }
+                if std::mem::take(&mut self.pending_toggle) {
+                    return self.update(Message::Toggle);
+                }
             }
             _ => {}
         }
@@ -295,11 +323,6 @@ fn duration_label(seconds: u64) -> String {
         (_, 0) => format!("{minutes} min"),
         _ => format!("{minutes} min {rest} s"),
     }
-}
-
-fn set_power_and_read(enabled: bool, seconds: u64) -> Result<PowerDetails, String> {
-    set_power(enabled, seconds)?;
-    read_power_details()
 }
 
 fn call(

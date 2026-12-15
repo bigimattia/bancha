@@ -1,10 +1,12 @@
-name: Build and release Flatpaks
+name: Build and release Bancha
 
 on:
+  push:
+    branches: [sara/bancha-macos, 'release/v*']
   workflow_dispatch:
     inputs:
       promote_run_id:
-        description: Reuse the verified universal artifact from a successful run of this exact commit
+        description: Reuse both verified artifacts from a successful run of this exact commit
         type: string
         default: ''
       publish:
@@ -22,7 +24,7 @@ concurrency:
 jobs:
   build:
     name: Build and verify the universal x86_64 Flatpak
-    if: github.event.repository.private && inputs.promote_run_id == ''
+    if: github.event.repository.private && !startsWith(github.ref, 'refs/heads/release/v') && (github.event_name == 'push' || inputs.promote_run_id == '')
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
@@ -121,34 +123,72 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  macos:
+    name: Build and verify the universal macOS app
+    if: github.event.repository.private && !startsWith(github.ref, 'refs/heads/release/v') && (github.event_name == 'push' || inputs.promote_run_id == '')
+    uses: ./.github/workflows/macos-build.yml
+
   promote:
-    name: Validate the existing verified artifact
-    if: github.event.repository.private && inputs.promote_run_id != ''
+    name: Resolve verified Linux and macOS artifacts
+    if: github.event.repository.private && (startsWith(github.ref, 'refs/heads/release/v') || inputs.promote_run_id != '')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
       actions: read
+    outputs:
+      run_id: ${{ steps.source.outputs.run_id }}
     steps:
-      - name: Check artifact provenance
+      - name: Validate artifact provenance
+        id: source
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ inputs.promote_run_id }}
+          REQUESTED_RUN: ${{ inputs.promote_run_id }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e \
-            --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" \
-            '.head_sha == $sha and .head_repository.full_name == $repo and
-             .path == ".github/workflows/flatpak-release.yml" and .event == "workflow_dispatch" and
-             .status == "completed" and .conclusion == "success"' >/dev/null
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?name=bancha-universal" |
-            jq -e '[.artifacts[] | select(.name == "bancha-universal" and (.expired | not))] | length == 1' >/dev/null
+          repo="repos/$GITHUB_REPOSITORY"
+          workflow_path=".github/workflows/flatpak-release.yml"
+          if [[ "$GITHUB_REF" == refs/heads/release/v* ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^release/v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            [[ "$(gh api "$repo/git/ref/heads/$DEFAULT_BRANCH" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          fi
+          if [[ -n "$REQUESTED_RUN" ]]; then
+            [[ "$REQUESTED_RUN" =~ ^[0-9]+$ ]]
+            candidates=("$REQUESTED_RUN")
+          else
+            runs=$(gh api --paginate --slurp "$repo/actions/workflows/flatpak-release.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=100")
+            ids=$(jq -r '.[] | .workflow_runs[] | .id' <<< "$runs")
+            mapfile -t candidates <<< "$ids"
+          fi
+          for run_id in "${candidates[@]}"; do
+            [[ "$run_id" =~ ^[0-9]+$ ]] || continue
+            if ! gh api "$repo/actions/runs/$run_id" | jq -e \
+              --arg sha "$GITHUB_SHA" --arg name "$GITHUB_REPOSITORY" --arg path "$workflow_path" \
+              '.head_sha == $sha and .head_repository.full_name == $name and .path == $path and
+               (.event == "workflow_dispatch" or .event == "push") and
+               .status == "completed" and .conclusion == "success"' >/dev/null; then
+              continue
+            fi
+            if gh api "$repo/actions/runs/$run_id/artifacts?per_page=100" | jq -e \
+              '[.artifacts[] | select((.expired | not) and .size_in_bytes > 0) | .name
+                | select(. == "bancha-universal" or . == "bancha-macos-universal")] | sort ==
+               ["bancha-macos-universal", "bancha-universal"]' >/dev/null; then
+              echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "No successful run of the exact source SHA has both verified artifacts." >&2
+          exit 1
 
   release:
-    name: Publish the verified universal Flatpak
-    needs: [build, promote]
-    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.promote.result == 'success') && inputs.publish && github.event.repository.private && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    name: Publish the verified Linux and macOS packages
+    needs: [build, macos, promote]
+    if: >-
+      ${{ !cancelled() && github.event.repository.private &&
+          ((inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
+           (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/v'))) &&
+          ((needs.build.result == 'success' && needs.macos.result == 'success') || needs.promote.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -162,23 +202,37 @@ jobs:
           sparse-checkout: app/tauri.conf.json
           sparse-checkout-cone-mode: false
 
-      - name: Download the verified artifact
+      - name: Download the verified Linux artifact
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bancha-universal
           path: release-assets
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.promote_run_id || github.run_id }}
+          run-id: ${{ needs.promote.outputs.run_id || github.run_id }}
+
+      - name: Download the verified macOS artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bancha-macos-universal
+          path: release-assets
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.promote.outputs.run_id || github.run_id }}
 
       - name: Stage and publish one GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' app/tauri.conf.json)
           tag="v$version"
+          repo="repos/$GITHUB_REPOSITORY"
+          [[ "$(gh api "$repo/git/ref/heads/$DEFAULT_BRANCH" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          if [[ "$GITHUB_REF" == refs/heads/release/* ]]; then
+            [[ "$GITHUB_REF_NAME" == "release/$tag" ]]
+          fi
           cd release-assets
-          deliverables=("bancha-${version}-x86_64.flatpak" bancha-setup.sh)
+          deliverables=("bancha-${version}-x86_64.flatpak" bancha-setup.sh "bancha-${version}-macos-universal.zip")
           assets=()
           for name in "${deliverables[@]}"; do
             [[ -s "$name" && -s "$name.sha256" ]]
@@ -198,15 +252,19 @@ jobs:
             fi
           }
           assert_tag_unused
-          repo="repos/$GITHUB_REPOSITORY"
           # The list includes drafts, which a lookup by tag may not return.
           gh api --paginate --slurp "$repo/releases?per_page=100" \
             | jq -e --arg tag "$tag" 'all(.[][]; .tag_name != $tag)' >/dev/null
 
+          cat > "${RUNNER_TEMP}/bancha-release.md" <<NOTES
+          - **Linux Wayland:** un Flatpak x86_64 con app, CLI e integrazioni COSMIC, GNOME e KDE Plasma. Installa e registra il pannello con \`sh bancha-setup.sh --install ./bancha-${version}-x86_64.flatpak\`.
+          - **macOS 12+:** ZIP universale Intel e Apple Silicon con app e CLI. Estrai e sposta Bancha.app in Applicazioni. Firma ad hoc, non notarizzato.
+          - **Applet:** clic sinistro per attivare/disattivare con la durata salvata, clic destro per durata e preferenze. Ogni file è accompagnato dal checksum SHA-256.
+          NOTES
           draft_id=$(gh api --method POST "$repo/releases" \
             -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -F draft=true \
             -f name="Bancha $version" \
-            -f body="Un unico Flatpak Linux x86_64 con GUI, CLI e integrazioni COSMIC, GNOME e KDE Plasma. Esegui sh bancha-setup.sh --install ./bancha-${version}-x86_64.flatpak per installare e registrare il pannello del desktop in uso. Bundle e script hanno checksum SHA-256." \
+            -F body=@"${RUNNER_TEMP}/bancha-release.md" \
             --jq .id)
           release="$repo/releases/$draft_id"
           # If staging fails, remove only the draft we created, never a published release.

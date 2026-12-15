@@ -2,6 +2,8 @@
 
 Il Flatpak unico contiene la GUI, la CLI e i file dell’estensione. L’estensione usa il servizio D-Bus Bancha per il controllo «PC attivo» (un’ora, senza scadenza o durata personalizzata) e l’apertura della finestra. Non serve lasciare la finestra aperta.
 
+Clic sinistro per attivare o disattivare con la durata salvata; clic destro per aprire durata e preferenze. La durata salvata vale dalla prossima attivazione.
+
 Dal desktop GNOME, con lo script della release e il bundle locale:
 
 ```sh

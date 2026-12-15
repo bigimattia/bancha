@@ -2,8 +2,7 @@ name: Build Bancha for macOS
 
 on:
   workflow_dispatch:
-  push:
-    branches: [sara/bancha-macos]
+  workflow_call:
 
 permissions:
   contents: read

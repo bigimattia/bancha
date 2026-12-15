@@ -5,6 +5,8 @@ profilo utente, fuori dalla sandbox Flatpak; per registrarlo usa lo script di se
 della stessa release. Servono Plasma 6, il modulo Plasma5Support, `kpackagetool6` e
 `gdbus`, disponibili come pacchetti della distribuzione.
 
+Clic sinistro per attivare o disattivare con la durata salvata; clic destro per aprire durata e preferenze. La durata salvata vale dalla prossima attivazione.
+
 ```sh
 sh bancha-setup.sh --install ./bancha-0.3.2-x86_64.flatpak
 ```

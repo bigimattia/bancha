@@ -1,14 +1,14 @@
 # Bancha
 
-Bancha prende il nome dal tè verde giapponese di tutti i giorni. È una piccola utility Rust per Wayland. **PC attivo** chiede al desktop di non sospendersi per un’ora, per una durata personalizzata o senza scadenza. La preferenza **Tieni acceso lo schermo** ha effetto solo mentre PC attivo è acceso. La finestra Tauri, la CLI e l’applet COSMIC usano lo stesso servizio D-Bus: non serve lasciare la finestra aperta. All’avvio del servizio è tutto disattivato; la preferenza schermo viene salvata, i blocchi e i timer no. Su Linux funziona solo su Wayland. Su macOS usa un backend nativo separato.
+Bancha prende il nome dal tè verde giapponese di tutti i giorni. È una piccola utility Rust per macOS e Linux Wayland. **PC attivo** chiede al desktop di non sospendersi per un’ora, per una durata personalizzata o senza scadenza. La preferenza **Tieni acceso lo schermo** ha effetto solo mentre PC attivo è acceso. La finestra Tauri, la CLI e l’applet COSMIC usano lo stesso servizio D-Bus: non serve lasciare la finestra aperta. All’avvio del servizio è tutto disattivato; la preferenza schermo viene salvata, i blocchi e i timer no. Su Linux funziona solo su Wayland. Su macOS usa un backend nativo separato.
 
 ## macOS (Apple Silicon e Intel)
 
-Bancha apre una tazza nella **barra dei menu**, senza occupare il Dock. Da lì puoi attivare/disattivare il blocco con un clic sul comando, scegliere la prossima durata o aprire le impostazioni. Chiudere la finestra non interrompe il timer. **Esci da Bancha** rilascia entrambi i blocchi ed esce dal menu.
+Bancha apre una tazza nella **barra dei menu**, senza occupare il Dock. Un clic sulla tazza attiva o disattiva il blocco; la tazza piena indica che è attivo. Con il tasto destro apri il menu con stato, durata predefinita e preferenze. Cambiare la durata non altera il timer già in corso. Chiudere la finestra non interrompe il timer. **Esci da Bancha** rilascia entrambi i blocchi ed esce dal menu.
 
 L’app e la CLI usano lo stesso servizio locale e lo stesso timer, anche se la GUI non è aperta. Su macOS Bancha usa IOKit, non D-Bus: impedisce la sospensione automatica da inattività e, se richiesto, lo spegnimento automatico del display. Non forza il risveglio dello schermo, non blocca la sospensione manuale né la chiusura del coperchio. La preferenza schermo è ON al primo avvio, resta salvata quando disattivi «PC attivo» e ha effetto solo quando lo attivi.
 
-Estrai `bancha-*-macos-universal.zip` dagli artefatti di **Build Bancha for macOS**, sposta `Bancha.app` in Applicazioni e aprila. La build privata è firmata ad hoc, non notarizzata: Gatekeeper può richiedere un’approvazione esplicita per l’app. Nessun servizio parte automaticamente al login.
+Scarica `bancha-*-macos-universal.zip` dalle [Release](https://github.com/bigimattia/bancha/releases), estrailo e sposta `Bancha.app` in Applicazioni. La build privata è firmata ad hoc, non notarizzata: se hai scaricato il pacchetto da questa fonte e macOS lo blocca, usa **Impostazioni di Sistema → Privacy e Sicurezza → Apri comunque** ([istruzioni Apple](https://support.apple.com/it-it/102445)). Nessun servizio parte automaticamente al login.
 
 ```sh
 bancha() { /Applications/Bancha.app/Contents/MacOS/bancha-cli "$@"; }
@@ -25,7 +25,7 @@ rustup target add aarch64-apple-darwin x86_64-apple-darwin
 bash packaging/macos/package.sh
 ```
 
-Il workflow verifica architetture e firma del bundle, poi controlla con `pmset -g assertions` che la CLI attivi e rilasci i blocchi reali. Lo ZIP è separato dal Flatpak; non viene pubblicato automaticamente nelle Release.
+Il workflow verifica architetture e firma del bundle, poi controlla con `pmset -g assertions` che la CLI attivi e rilasci i blocchi reali. Lo ZIP è un asset separato dal Flatpak nella stessa release.
 
 ## Installa Bancha su Linux
 
@@ -63,7 +63,7 @@ bancha settings screen on
 bancha settings screen off
 ```
 
-`power on` e `power toggle` senza durata usano l’ultima durata salvata (senza scadenza al primo avvio). Nella GUI, «PC attivo» parte con un clic e senza dialogo. Il selettore «Durata» salva la scelta per la prossima attivazione senza cambiare un timer in corso. L’applet COSMIC mostra la durata salvata con una spunta al momento dell’attivazione. Le durate personalizzate accettano `s`, `m`, `h`, `d` (fino a sette giorni). Lo stato indica `requested` quando il backend non conferma l’inibizione. «Mantieni acceso lo schermo» è attivo come preferenza predefinita. Il controllo GUI è disabilitato quando «PC attivo» è spento, ma conserva il valore. `settings screen on|off` può configurarlo da terminale anche a PC attivo spento, senza accendere lo schermo.
+`power on` e `power toggle` senza durata usano l’ultima durata salvata (senza scadenza al primo avvio). Nella GUI, «PC attivo» parte con un clic e senza dialogo. Il selettore «Durata» salva la scelta per la prossima attivazione senza cambiare un timer in corso. In COSMIC, GNOME e Plasma, il clic sinistro sull’icona commuta direttamente «PC attivo» con la durata salvata; il tasto destro apre durata e preferenze. Le durate personalizzate accettano `s`, `m`, `h`, `d` (fino a sette giorni). Lo stato indica `requested` quando il backend non conferma l’inibizione. «Mantieni acceso lo schermo» è attivo come preferenza predefinita. Il controllo GUI è disabilitato quando «PC attivo» è spento, ma conserva il valore. `settings screen on|off` può configurarlo da terminale anche a PC attivo spento, senza accendere lo schermo.
 
 Per una scorciatoia, crea un comando personalizzato in **Impostazioni → Tastiera** del desktop. Per esempio, per attivare/disattivare il blocco da un’ora:
 
@@ -100,9 +100,9 @@ Il comando con `dbus-run-session` avvia un bus isolato e un portale simulato. Pe
 
 ## Release private su GitHub
 
-Da **Actions → Build and release Flatpaks → Run workflow**, avvia il workflow manualmente. Senza `publish` produce soltanto l’artefatto Actions `bancha-universal`. Con `publish` sul branch predefinito pubblica un solo bundle, lo script di registrazione e i due checksum SHA-256. Non parte sui push.
+Da **Actions → Build and release Bancha → Run workflow**, avvia il workflow manualmente. Senza `publish` produce due artefatti di prova: `bancha-universal` (Flatpak) e `bancha-macos-universal` (ZIP). Con `publish` sul branch predefinito pubblica entrambi, con lo script di registrazione Linux e i relativi checksum SHA-256.
 
-Per pubblicare senza ricompilare, passa `promote_run_id` con l’ID di un run verificato **dello stesso commit** e spunta `publish`. Se il sorgente è diverso o l’artefatto è scaduto, si ferma senza lanciare una build sostitutiva. Per ritentare la CI sullo stesso sorgente puoi usare **Re-run failed jobs**.
+Per pubblicare senza ricompilare, passa `promote_run_id` con l’ID di un run verificato **dello stesso commit** e spunta `publish`. Il percorso equivalente da Git è aggiornare esplicitamente `release/vVERSIONE` al commit già verificato e presente su `main`; il workflow recupera lo stesso set di artefatti senza rebuild. Un normale push su `main` non pubblica nulla. Se il sorgente è diverso o manca uno dei due artefatti, si ferma senza lanciare una build sostitutiva. Per ritentare la CI sullo stesso sorgente puoi usare **Re-run failed jobs**.
 
 Il riepilogo Actions misura separatamente il tempo speso per compilare l’applet COSMIC e il tempo dell’intero pacchetto. Il solo grafo Rust di COSMIC usa un livello di ottimizzazione più leggero per le dipendenze; la build della GUI non cambia. Il socket Wayland ereditato resta solo nel launcher utente di COSMIC, non nel manifest.
 

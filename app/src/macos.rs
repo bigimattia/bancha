@@ -4,53 +4,58 @@ use keepawake_core::{
 use tauri::{
     image::Image,
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
-    tray::{TrayIcon, TrayIconBuilder},
+    tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
     App, AppHandle, Manager, WindowEvent, Wry,
 };
 
-// Tiny monochrome glyph: tea bowl + leaf. Draw at 2x for Retina screens.
-// A dot beside the leaf indicates an active inhibitor.
-const CUP: [&str; 16] = [
-    "................",
-    "..........##....",
-    ".........##..++.",
-    ".........##..++.",
-    "........##......",
-    ".......##.......",
-    ".......##.......",
-    "................",
-    "..############..",
-    "..#..........#..",
-    "...#........#...",
-    "...##......##...",
-    "....##....##....",
-    ".....######.....",
-    "................",
-    ".....######.....",
-];
+// The tea bowl, leaf and saucer follow the Linux Bancha mark. Keep the
+// status item a template so macOS chooses the contrast for the menu bar.
+const ICON_SIZE: usize = 36;
+
+fn oval(x: f32, y: f32, rx: f32, ry: f32) -> bool {
+    (x / rx).powi(2) + (y / ry).powi(2) <= 1.0
+}
+
+fn silhouette(x: f32, y: f32, active: bool) -> bool {
+    let cx = x - 64.0;
+    let rim = oval(cx, y - 54.0, 27.0, 7.0) && !oval(cx, y - 54.0, 20.0, 3.1);
+    let taper = |y: f32| 28.0 - 0.15 * (y - 54.0);
+    let bowl = (54.0..=88.0).contains(&y) && cx.abs() <= taper(y)
+        || y > 88.0 && oval(cx, y - 88.0, taper(88.0), 12.0);
+    let hollow = (55.0..=86.0).contains(&y) && cx.abs() <= taper(y) - 5.0
+        || y > 86.0 && oval(cx, y - 86.0, taper(86.0) - 5.0, 9.0);
+    let lx = x - 66.0;
+    let ly = y - 32.0;
+    let leaf = oval((lx - ly) * 0.7071, (lx + ly) * 0.7071, 13.0, 5.8);
+    let saucer = oval((cx.abs() - 26.0).max(0.0), y - 108.0, 2.4, 2.4);
+    rim || (bowl && (active || !hollow)) || leaf || saucer
+}
 
 fn icon(active: bool) -> Image<'static> {
-    let mut rgba = Vec::with_capacity(32 * 32 * 4);
-    for row in CUP {
-        for _ in 0..2 {
-            for pixel in row.bytes() {
-                let alpha = match pixel {
-                    b'#' => 255,
-                    b'+' if active => 255,
-                    _ => 0,
-                };
-                rgba.extend([0, 0, 0, alpha, 0, 0, 0, alpha]);
+    let mut rgba = Vec::with_capacity(ICON_SIZE * ICON_SIZE * 4);
+    for y in 0..ICON_SIZE {
+        for x in 0..ICON_SIZE {
+            let mut covered = 0u16;
+            for dy in 0..4 {
+                for dx in 0..4 {
+                    let coord = |pixel, sub| {
+                        (pixel as f32 + (sub as f32 + 0.5) / 4.0) * 104.0 / ICON_SIZE as f32
+                    };
+                    covered +=
+                        u16::from(silhouette(coord(x, dx) + 12.0, coord(y, dy) + 12.0, active));
+                }
             }
+            rgba.extend([0, 0, 0, ((covered * 255 + 8) / 16) as u8]);
         }
     }
-    Image::new_owned(rgba, 32, 32)
+    Image::new_owned(rgba, ICON_SIZE as u32, ICON_SIZE as u32)
 }
 
 struct Tray {
     title: MenuItem<Wry>,
-    toggle: MenuItem<Wry>,
     forever: CheckMenuItem<Wry>,
     hour: CheckMenuItem<Wry>,
+    custom: CheckMenuItem<Wry>,
     tray: TrayIcon<Wry>,
 }
 
@@ -67,13 +72,23 @@ impl Tray {
                     format!("PC attivo · {} min", remaining.div_ceil(60))
                 };
                 let _ = self.title.set_text(&label);
-                let _ = self
-                    .toggle
-                    .set_text(if active { "Disattiva" } else { "Attiva" });
                 let _ = self.forever.set_checked(duration == 0);
                 let _ = self.hour.set_checked(duration == 3600);
+                let is_custom = duration > 0 && duration != 3600;
+                let _ = self.custom.set_checked(is_custom);
+                let custom_label = if is_custom {
+                    format!("Personalizzata: {} min…", duration.div_ceil(60))
+                } else {
+                    "Personalizza…".into()
+                };
+                let _ = self.custom.set_text(custom_label);
                 if *previous != Some(active) {
                     let _ = self.tray.set_icon_templated(Some(icon(active)));
+                    let _ = self.tray.set_tooltip(Some(if active {
+                        "Bancha: attivo · clic per disattivare"
+                    } else {
+                        "Bancha: non attivo · clic per attivare"
+                    }));
                     *previous = Some(active);
                 }
             }
@@ -81,6 +96,7 @@ impl Tray {
                 let _ = self.title.set_text(format!("Bancha: {error}"));
                 let _ = self.forever.set_checked(false);
                 let _ = self.hour.set_checked(false);
+                let _ = self.custom.set_checked(false);
             }
         }
     }
@@ -106,31 +122,35 @@ pub(super) fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     let title = MenuItem::with_id(app, "status", "Connessione a Bancha…", false, None::<&str>)?;
-    let toggle = MenuItem::with_id(app, "toggle", "Attiva", true, None::<&str>)?;
     let forever = CheckMenuItem::with_id(app, "forever", "Per sempre", true, false, None::<&str>)?;
     let hour = CheckMenuItem::with_id(app, "hour", "1 ora", true, false, None::<&str>)?;
-    let custom = MenuItem::with_id(app, "custom", "Personalizza nell’app…", true, None::<&str>)?;
-    let durations = Submenu::with_items(
-        app,
-        "Durata alla prossima attivazione",
-        true,
-        &[&forever, &hour, &custom],
-    )?;
-    let preferences = MenuItem::with_id(app, "preferences", "Apri Bancha…", true, None::<&str>)?;
+    let custom = CheckMenuItem::with_id(app, "custom", "Personalizza…", true, false, None::<&str>)?;
+    let durations =
+        Submenu::with_items(app, "Durata predefinita", true, &[&forever, &hour, &custom])?;
+    let preferences = MenuItem::with_id(app, "preferences", "Preferenze…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Esci da Bancha", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(
-        app,
-        &[&title, &toggle, &durations, &sep, &preferences, &quit],
-    )?;
+    let menu = Menu::with_items(app, &[&title, &durations, &sep, &preferences, &quit])?;
     let (send, receive) = std::sync::mpsc::channel::<String>();
+    let click = send.clone();
     let tray = TrayIconBuilder::with_id("bancha")
         .icon_templated(icon(false))
         .tooltip("Bancha")
         .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(move |_, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let _ = click.send("toggle".into());
+            }
+        })
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "preferences" | "custom" => show_preferences(app),
-            "toggle" | "forever" | "hour" | "quit" => {
+            "forever" | "hour" | "quit" => {
                 let _ = send.send(event.id().as_ref().to_string());
             }
             _ => {}
@@ -142,9 +162,9 @@ pub(super) fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     std::thread::spawn(move || {
         let contents = Tray {
             title,
-            toggle,
             forever,
             hour,
+            custom,
             tray,
         };
         let mut previous = None;
