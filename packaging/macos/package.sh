@@ -24,7 +24,7 @@ for bin in bancha bancha-cli; do
   lipo -create "$CARGO_TARGET_DIR/aarch64-apple-darwin/release/$bin" \
     "$CARGO_TARGET_DIR/x86_64-apple-darwin/release/$bin" -output "$contents/MacOS/$bin"
   chmod 755 "$contents/MacOS/$bin"
-  lipo -verify_arch arm64 x86_64 "$contents/MacOS/$bin"
+  lipo "$contents/MacOS/$bin" -verify_arch arm64 x86_64
 done
 
 for size in 16 32 128 256 512; do

@@ -125,8 +125,7 @@ pub(super) fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let (send, receive) = std::sync::mpsc::channel::<String>();
     let tray = TrayIconBuilder::with_id("bancha")
-        .icon(icon(false))
-        .icon_as_template(true)
+        .icon_templated(icon(false))
         .tooltip("Bancha")
         .menu(&menu)
         .on_menu_event(move |app, event| match event.id().as_ref() {
