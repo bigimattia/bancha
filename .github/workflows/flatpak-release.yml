@@ -259,6 +259,7 @@ jobs:
           cat > "${RUNNER_TEMP}/bancha-release.md" <<NOTES
           - **Linux Wayland:** un Flatpak x86_64 con app, CLI e integrazioni COSMIC, GNOME e KDE Plasma. Installa e registra il pannello con \`sh bancha-setup.sh --install ./bancha-${version}-x86_64.flatpak\`.
           - **macOS 12+:** ZIP universale Intel e Apple Silicon con app e CLI. Estrai e sposta Bancha.app in Applicazioni. Firma ad hoc, non notarizzato.
+          - **Ripristino facoltativo:** la GUI e la CLI possono ripristinare «PC attivo» su Linux e macOS senza riavviare un timer scaduto. Il menu bar Mac consente di inserire i minuti senza aprire Preferenze.
           - **Applet:** clic sinistro per attivare/disattivare con la durata salvata, clic destro per durata e preferenze. Ogni file è accompagnato dal checksum SHA-256.
           NOTES
           draft_id=$(gh api --method POST "$repo/releases" \

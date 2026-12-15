@@ -1,6 +1,6 @@
 {
   "productName": "Bancha",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "identifier": "io.github.bigimattia.Bancha",
   "build": { "frontendDist": "./ui" },
   "app": {

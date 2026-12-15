@@ -36,10 +36,10 @@ Il workflow verifica architetture e firma del bundle, poi controlla con `pmset -
 Scarica **`bancha-VERSION-x86_64.flatpak`** e **`bancha-setup.sh`** dalle [Release](https://github.com/bigimattia/bancha/releases). Il bundle contiene GUI, CLI, applet COSMIC, estensione GNOME e widget KDE Plasma. Dalla tua sessione desktop, senza sudo:
 
 ```sh
-sh bancha-setup.sh --install ./bancha-0.3.2-x86_64.flatpak
+sh bancha-setup.sh --install ./bancha-0.3.3-x86_64.flatpak
 ```
 
-Lo script registra solo l’integrazione del desktop in uso. Per installare solamente GUI e CLI, usa `flatpak install --user ./bancha-0.3.2-x86_64.flatpak` oppure passa `--desktop none` allo script. Se il bundle è già presente, basta `sh bancha-setup.sh`. Puoi scegliere `--desktop cosmic|gnome|kde`, per esempio se usi più sessioni. Lo script riconosce un’installazione già presente e aggiorna nello stesso ambito, senza disinstallare né cancellare le preferenze; se hai due installazioni, indica `--user` o `--system`. La registrazione del pannello resta sempre per utente. Per GNOME e Plasma riesegui il setup dopo aver aggiornato il bundle, così il pannello riceve anche i file aggiornati.
+Lo script registra solo l’integrazione del desktop in uso. Per installare solamente GUI e CLI, usa `flatpak install --user ./bancha-0.3.3-x86_64.flatpak` oppure passa `--desktop none` allo script. Se il bundle è già presente, basta `sh bancha-setup.sh`. Puoi scegliere `--desktop cosmic|gnome|kde`, per esempio se usi più sessioni. Lo script riconosce un’installazione già presente e aggiorna nello stesso ambito, senza disinstallare né cancellare le preferenze; se hai due installazioni, indica `--user` o `--system`. La registrazione del pannello resta sempre per utente. Per GNOME e Plasma riesegui il setup dopo aver aggiornato il bundle, così il pannello riceve anche i file aggiornati.
 
 La 0.1.x usava un ID diverso: spegni i blocchi e, se presente, rimuovi il suo applet dal pannello prima di disinstallare `io.github.bigimattia.RestaSveglio`. Gli override di quell’ID non vengono trasferiti.
 
