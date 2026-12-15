@@ -1,8 +1,33 @@
 # Bancha
 
-Bancha prende il nome dal tè verde giapponese di tutti i giorni. È una piccola utility Rust per Wayland. **PC attivo** chiede al desktop di non sospendersi per un’ora, per una durata personalizzata o senza scadenza. La preferenza **Tieni acceso lo schermo** ha effetto solo mentre PC attivo è acceso. La finestra Tauri, la CLI e l’applet COSMIC usano lo stesso servizio D-Bus: non serve lasciare la finestra aperta. All’avvio del servizio è tutto disattivato; la preferenza schermo viene salvata, i blocchi e i timer no. Funziona solo su Wayland.
+Bancha prende il nome dal tè verde giapponese di tutti i giorni. È una piccola utility Rust per Wayland. **PC attivo** chiede al desktop di non sospendersi per un’ora, per una durata personalizzata o senza scadenza. La preferenza **Tieni acceso lo schermo** ha effetto solo mentre PC attivo è acceso. La finestra Tauri, la CLI e l’applet COSMIC usano lo stesso servizio D-Bus: non serve lasciare la finestra aperta. All’avvio del servizio è tutto disattivato; la preferenza schermo viene salvata, i blocchi e i timer no. Su Linux funziona solo su Wayland. Su macOS usa un backend nativo separato.
 
-## Installa Bancha
+## macOS (Apple Silicon e Intel)
+
+Bancha apre una tazza nella **barra dei menu**, senza occupare il Dock. Da lì puoi attivare/disattivare il blocco con un clic sul comando, scegliere la prossima durata o aprire le impostazioni. Chiudere la finestra non interrompe il timer. **Esci da Bancha** rilascia entrambi i blocchi ed esce dal menu.
+
+L’app e la CLI usano lo stesso servizio locale e lo stesso timer, anche se la GUI non è aperta. Su macOS Bancha usa IOKit, non D-Bus: impedisce la sospensione automatica da inattività e, se richiesto, lo spegnimento automatico del display. Non forza il risveglio dello schermo, non blocca la sospensione manuale né la chiusura del coperchio. La preferenza schermo è ON al primo avvio, resta salvata quando disattivi «PC attivo» e ha effetto solo quando lo attivi.
+
+Estrai `bancha-*-macos-universal.zip` dagli artefatti di **Build Bancha for macOS**, sposta `Bancha.app` in Applicazioni e aprila. La build privata è firmata ad hoc, non notarizzata: Gatekeeper può richiedere un’approvazione esplicita per l’app. Nessun servizio parte automaticamente al login.
+
+```sh
+bancha() { /Applications/Bancha.app/Contents/MacOS/bancha-cli "$@"; }
+bancha status
+bancha power toggle 1h
+bancha power off
+bancha settings screen on
+```
+
+Per compilare sul Mac con gli strumenti Xcode e Rust stabile:
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+bash packaging/macos/package.sh
+```
+
+Il workflow verifica architetture e firma del bundle, poi controlla con `pmset -g assertions` che la CLI attivi e rilasci i blocchi reali. Lo ZIP è separato dal Flatpak; non viene pubblicato automaticamente nelle Release.
+
+## Installa Bancha su Linux
 
 Scarica **`bancha-VERSION-x86_64.flatpak`** e **`bancha-setup.sh`** dalle [Release](https://github.com/bigimattia/bancha/releases). Il bundle contiene GUI, CLI, applet COSMIC, estensione GNOME e widget KDE Plasma. Dalla tua sessione desktop, senza sudo:
 

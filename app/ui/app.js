@@ -111,3 +111,14 @@ controls.screen.addEventListener("change", ({target}) => {
 document.addEventListener("visibilitychange", sync);
 setInterval(sync, 1500);
 sync();
+
+// The same frontend ships in the Flatpak and the macOS app.
+invoke("platform").then(platform => {
+  if (platform !== "macos") return;
+  document.querySelectorAll(".command input[readonly]").forEach(input => {
+    input.value = input.value.replace(
+      "flatpak run --command=bancha-cli io.github.bigimattia.Bancha",
+      '"/Applications/Bancha.app/Contents/MacOS/bancha-cli"'
+    );
+  });
+}).catch(() => {});

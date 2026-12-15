@@ -13,15 +13,20 @@ function element() {
   };
 }
 
-async function test() {
+async function test(platform) {
   const elements = Object.fromEntries(
     ["screen", "sleep", "duration", "duration-choice", "custom", "minutes",
       "error", "status", "saved-custom", "cancel-duration"].map(id => [id, element()]));
-  const doc = { ...element(), getElementById: name => elements[name], hidden: false };
+  const commands = ["toggle", "off"].map(action => ({
+    value: `flatpak run --command=bancha-cli io.github.bigimattia.Bancha power ${action}`,
+  }));
+  const doc = { ...element(), getElementById: name => elements[name], hidden: false,
+    querySelectorAll: () => commands };
   let saved = { screen: 0, sleep: 0, keep_screen: true, remaining_seconds: 0, last_duration_seconds: 0 };
   let rejectSleep = true, read;
   const calls = [];
   const invoke = async (command, args) => {
+    if (command === "platform") return platform;
     if (command === "state") return read ? read : { ...saved };
     calls.push([command, {...args}]);
     if (command === "power") {
@@ -49,6 +54,10 @@ async function test() {
     return elements.custom.listeners.submit({preventDefault() {}});
   };
 
+  const prefix = platform === "macos"
+    ? '"/Applications/Bancha.app/Contents/MacOS/bancha-cli"'
+    : "flatpak run --command=bancha-cli io.github.bigimattia.Bancha";
+  assert.deepEqual(commands.map(input => input.value), [`${prefix} power toggle`, `${prefix} power off`]);
   assert.equal(picker.value, "0");
   assert.equal(elements.screen.disabled, true);
   assert.equal(elements.screen.checked, true);
@@ -117,6 +126,6 @@ async function test() {
   await change("sleep", true);
   assert.equal(saved.last_duration_seconds, 0);
   assert.match(elements.status.textContent, /senza scadenza/);
-  console.log("UI: un clic, durata persistita, timer invariato, annullamento, schermo e polling verificati");
+  console.log(platform + " UI: un clic, durata persistita, timer invariato, annullamento, schermo e polling verificati");
 }
-test().catch(error => { console.error(error); process.exitCode = 1; });
+test("linux").then(() => test("macos")).catch(error => { console.error(error); process.exitCode = 1; });

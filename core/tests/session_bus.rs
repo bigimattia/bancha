@@ -1,3 +1,5 @@
+#![cfg(target_os = "linux")]
+
 use async_io::block_on;
 use keepawake_core::{read_power, read_power_details, set_duration_preference, set_power, set_power_remembered, set_screen_preference, toggle_power, toggle_power_remembered, ACTIVE, DEFAULT_POWER_SECONDS, OFF, REQUESTED};
 use std::collections::HashMap;

@@ -1,0 +1,49 @@
+name: Build Bancha for macOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [sara/bancha-macos]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bancha-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/aarch64-apple-darwin/release
+            target/x86_64-apple-darwin/release
+          key: bancha-macos-v1-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+      - name: Test the macOS CLI
+        run: cargo test --locked -p keepawake-core
+      - name: Package the universal app
+        run: bash packaging/macos/package.sh
+      - name: Smoke-test the CLI from the packaged app
+        run: |
+          app_dir=$(mktemp -d)
+          archive=(dist/macos/*.zip)
+          ditto -x -k "${archive[0]}" "$app_dir"
+          codesign --verify --deep --strict "$app_dir/Bancha.app"
+          BANCHA_CLI="$app_dir/Bancha.app/Contents/MacOS/bancha-cli" bash packaging/macos/smoke.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bancha-macos-universal
+          path: dist/macos/
+          if-no-files-found: error

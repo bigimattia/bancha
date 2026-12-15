@@ -11,3 +11,6 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", default-features = false, features = ["wry", "custom-protocol", "compression", "dynamic-acl"] }
 keepawake-core = { path = "../core" }
 serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tauri = { version = "2", default-features = false, features = ["tray-icon"] }

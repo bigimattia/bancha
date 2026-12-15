@@ -1,0 +1,9 @@
+{
+  "app": {
+    "windows": [{
+      "label": "main", "title": "Bancha",
+      "width": 550, "height": 470, "minWidth": 375, "minHeight": 420,
+      "visible": false
+    }]
+  }
+}

@@ -1,4 +1,10 @@
-use keepawake_core::{PowerDetails, read_power_details, set_duration_preference, set_power, set_power_remembered, set_screen_preference};
+#[cfg(target_os = "macos")]
+mod macos;
+
+use keepawake_core::{
+    read_power_details, set_duration_preference, set_power, set_power_remembered,
+    set_screen_preference, PowerDetails,
+};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -11,7 +17,9 @@ struct State {
 }
 
 impl From<PowerDetails> for State {
-    fn from((sleep, screen, keep_screen, remaining_seconds, last_duration_seconds): PowerDetails) -> Self {
+    fn from(
+        (sleep, screen, keep_screen, remaining_seconds, last_duration_seconds): PowerDetails,
+    ) -> Self {
         Self {
             sleep,
             screen,
@@ -45,7 +53,8 @@ async fn power(enabled: bool) -> Result<State, String> {
             set_power(false, 0)?;
         }
         read_power_details()
-    }).await
+    })
+    .await
 }
 
 #[tauri::command]
@@ -55,12 +64,30 @@ async fn duration_preference(duration_seconds: u64) -> Result<State, String> {
 
 #[tauri::command]
 async fn screen_preference(keep: bool) -> Result<State, String> {
-    in_worker(move || { set_screen_preference(keep)?; read_power_details() }).await
+    in_worker(move || {
+        set_screen_preference(keep)?;
+        read_power_details()
+    })
+    .await
+}
+
+#[tauri::command]
+fn platform() -> &'static str {
+    std::env::consts::OS
 }
 
 fn main() {
-    tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![state, power, duration_preference, screen_preference])
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.setup(macos::setup);
+    builder
+        .invoke_handler(tauri::generate_handler![
+            state,
+            power,
+            duration_preference,
+            screen_preference,
+            platform
+        ])
         .run(tauri::generate_context!())
         .expect("Impossibile avviare Bancha");
 }
