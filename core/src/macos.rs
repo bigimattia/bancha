@@ -25,6 +25,10 @@ pub type PowerState = (u8, u8, bool, u64);
 pub type PowerDetails = (u8, u8, bool, u64, u64);
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+const CONTROL_SOCKET: &str = "control-v2";
+const WORKER_LOCK: &str = "worker-v2.lock";
+const LEGACY_SOCKET: &str = "control";
+const INVALID_COMMAND: &str = "Comando Bancha non valido";
 
 type CfString = *const c_void;
 const UTF8: u32 = 0x0800_0100;
@@ -342,7 +346,7 @@ impl Control {
                 }
                 self.sync_screen();
             }
-            _ => return Err("Comando Bancha non valido".into()),
+            _ => return Err(INVALID_COMMAND.into()),
         }
         Ok(self.details())
     }
@@ -415,14 +419,14 @@ fn session(stream: UnixStream, control: &mut Control) -> io::Result<()> {
 pub fn serve() -> Result<(), String> {
     let config = config()?;
     let dir = runtime(&config)?;
-    let socket = dir.join("control");
+    let socket = dir.join(CONTROL_SOCKET);
     let file = OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .mode(0o600)
-        .open(dir.join("worker.lock"))
+        .open(dir.join(WORKER_LOCK))
         .map_err(|e| e.to_string())?;
     // The lock spans worker lifetime. A losing starter must not unlink the winner's socket.
     match file.try_lock() {
@@ -436,6 +440,13 @@ pub fn serve() -> Result<(), String> {
         Err(error) => return Err(error.to_string()),
     }
     let listener = UnixListener::bind(&socket).map_err(|e| e.to_string())?;
+    let mut control = Control::new(config);
+    if let Err(error) = handover_legacy_worker(&mut control, |command| {
+        legacy_call(&dir.join(LEGACY_SOCKET), command)
+    }) {
+        let _ = fs::remove_file(&socket);
+        return Err(error);
+    }
     let (send, receive) = mpsc::sync_channel(16);
     thread::spawn(move || {
         for stream in listener.incoming() {
@@ -450,7 +461,6 @@ pub fn serve() -> Result<(), String> {
             }
         }
     });
-    let mut control = Control::new(config);
     let result = loop {
         control.expire();
         let event = match control.deadline {
@@ -530,7 +540,57 @@ fn connect(path: &Path) -> Result<UnixStream, String> {
 }
 
 fn call(command: &str) -> Result<PowerDetails, String> {
-    let mut stream = connect(&runtime(&config()?)?.join("control"))?;
+    exchange(connect(&runtime(&config()?)?.join(CONTROL_SOCKET))?, command)
+}
+
+fn legacy_call(socket: &Path, command: &str) -> Result<Option<PowerDetails>, String> {
+    match UnixStream::connect(socket) {
+        Ok(stream) => exchange(stream, command).map(Some),
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) => {
+            Ok(None)
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn handover_legacy_worker(
+    control: &mut Control,
+    mut send: impl FnMut(&str) -> Result<Option<PowerDetails>, String>,
+) -> Result<(), String> {
+    // The old detached CLI can keep running after replacing Bancha.app. Don't
+    // send new commands to it, and take over before it releases its assertions.
+    let Some((ACTIVE, _, _, remaining, _)) = send("status")? else {
+        return Ok(());
+    };
+    if remaining > MAX_POWER_SECONDS {
+        return Err("Durata non valida dal servizio Bancha precedente".into());
+    }
+    let now = unix_seconds();
+    let until = match (control.startup, remaining) {
+        (_, 0) => None,
+        (StartupPower::Until(end), _) => Some(end.min(now + remaining)),
+        (_, _) => Some(now + remaining),
+    };
+    let remaining = until.map_or(0, |end| end.saturating_sub(now));
+    if until.is_some() && remaining == 0 {
+        return Ok(());
+    }
+    // Restoring skips writes to the default duration and startup preference.
+    control.activate(remaining, until, true)?;
+    release_legacy_worker(send)
+}
+
+fn release_legacy_worker(
+    mut send: impl FnMut(&str) -> Result<Option<PowerDetails>, String>,
+) -> Result<(), String> {
+    match send("quit") {
+        // 0.3.2 does not know "quit"; its "off" does not touch startup state.
+        Err(error) if error == INVALID_COMMAND => send("off").map(|_| ()),
+        result => result.map(|_| ()),
+    }
+}
+
+fn exchange(mut stream: UnixStream, command: &str) -> Result<PowerDetails, String> {
     stream
         .set_read_timeout(Some(IO_TIMEOUT))
         .map_err(|e| e.to_string())?;
@@ -618,5 +678,33 @@ mod tests {
         assert_eq!(StartupPower::Until(3600).duration_at(3600), None);
         assert_eq!(StartupPower::Until(3600).duration_at(3601), None);
         assert_eq!(StartupPower::Until(u64::MAX).duration_at(1), None);
+    }
+
+    #[test]
+    fn legacy_release_uses_off_only_if_quit_is_unsupported() {
+        let mut commands = Vec::new();
+        release_legacy_worker(|command| {
+            commands.push(command.to_owned());
+            match command {
+                "quit" => Err(INVALID_COMMAND.into()),
+                "off" => Ok(Some((OFF, OFF, true, 0, 3600))),
+                _ => panic!("unexpected command"),
+            }
+        })
+        .unwrap();
+        assert_eq!(commands, ["quit", "off"]);
+
+        assert!(release_legacy_worker(|command| {
+            assert_eq!(command, "quit");
+            Ok(Some((OFF, OFF, true, 0, 3600)))
+        })
+        .is_ok());
+        assert_eq!(
+            release_legacy_worker(|command| {
+                assert_eq!(command, "quit");
+                Err("timeout".into())
+            }),
+            Err("timeout".into())
+        );
     }
 }
