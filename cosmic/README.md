@@ -1,5 +1,5 @@
 # Bancha · Applet COSMIC
-Applet nativa opzionale per il pannello COSMIC, con l’icona Bancha e due azioni: clic sinistro per commutare «PC attivo» con la durata salvata, clic destro per durata predefinita e preferenze. La finestra Flatpak e l’applet leggono e modificano lo stesso stato tramite il bus di sessione: l’applet non crea un secondo blocco. «Preferenze…» avvia la finestra Flatpak.
+Applet nativa opzionale per il pannello COSMIC, con una tazza monocromatica come su macOS (vuota da spenta, piena da attiva) e due azioni: clic sinistro per commutare «PC attivo» con la durata salvata, clic destro per durata predefinita e preferenze. La finestra Flatpak e l’applet leggono e modificano lo stesso stato tramite il bus di sessione: l’applet non crea un secondo blocco. «Preferenze…» avvia la finestra Flatpak.
 
 ## Registrazione del Flatpak, senza ricompilare
 

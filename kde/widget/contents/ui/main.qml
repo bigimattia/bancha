@@ -23,6 +23,68 @@ PlasmoidItem {
         }
     ]
 
+    // The host battery applet owns this manual inhibition. Do not mirror it
+    // with an independent Bancha portal request: KDE could not switch that off.
+    property var plasmaControl: null
+    property bool plasmaPending: false
+    property string plasmaError: ""
+    readonly property bool plasmaActive: plasmaControl?.isManuallyInhibited ?? false
+
+    function loadPlasmaControl() {
+        // Plasma moved the shared controller into a separate module. Keep the
+        // widget usable if a distribution does not ship either private API.
+        for (const module of ["org.kde.plasma.private.inhibition", "org.kde.plasma.private.batterymonitor"]) {
+            try {
+                return Qt.createQmlObject("import " + module
+                    + "; InhibitionControl { isSilent: true }", root, "bancha-plasma-inhibition")
+            } catch (error) {
+                // Older releases use the next module; absence is a valid fallback.
+            }
+        }
+        return null
+    }
+
+    function togglePanel() {
+        if (!plasmaControl) {
+            run("toggle")
+            return
+        }
+        if (plasmaPending)
+            return
+        plasmaError = ""
+        plasmaPending = true
+        plasmaTimeout.restart()
+        if (plasmaActive)
+            plasmaControl.uninhibit()
+        else
+            plasmaControl.inhibit("Bancha")
+    }
+
+    Connections {
+        target: root.plasmaControl
+        function onIsManuallyInhibitedChanged() {
+            root.plasmaPending = false
+            root.plasmaError = ""
+            plasmaTimeout.stop()
+        }
+        function onIsManuallyInhibitedErrorChanged() {
+            if (!root.plasmaPending)
+                return
+            root.plasmaPending = false
+            plasmaTimeout.stop()
+            root.plasmaError = "Plasma non ha confermato il blocco."
+        }
+    }
+
+    Timer {
+        id: plasmaTimeout
+        interval: 5000
+        onTriggered: {
+            root.plasmaPending = false
+            root.plasmaError = "Plasma non ha confermato il blocco."
+        }
+    }
+
     property bool busy: false
     property bool known: false
     property int powerState: 0
@@ -114,7 +176,10 @@ PlasmoidItem {
         }
     }
 
-    Component.onCompleted: run("state")
+    Component.onCompleted: {
+        plasmaControl = loadPlasmaControl()
+        run("state")
+    }
     onExpandedChanged: if (expanded) run("state")
     Timer {
         interval: root.expanded ? 2000 : 5000
@@ -127,8 +192,9 @@ PlasmoidItem {
         Accessible.name: "Bancha"
         icon.source: Qt.resolvedUrl("../images/bancha.png")
         icon.color: "transparent"
-        opacity: !root.known || root.powerState === 0 ? 0.55 : root.powerState === 2 ? 0.76 : 1
-        onClicked: root.run("toggle")
+        opacity: root.plasmaControl ? (root.plasmaActive ? 1 : 0.55)
+            : (!root.known || root.powerState === 0 ? 0.55 : root.powerState === 2 ? 0.76 : 1)
+        onClicked: root.togglePanel()
         MouseArea {
             anchors.fill: parent
             acceptedButtons: Qt.RightButton
@@ -141,6 +207,22 @@ PlasmoidItem {
         Layout.preferredHeight: implicitHeight
         QQC.Label {
             text: "Bancha"
+            font.bold: true
+        }
+        QQC.Label {
+            Layout.fillWidth: true
+            visible: root.plasmaControl !== null
+            text: root.plasmaActive ? "Blocco Batteria di KDE · attivo" : "Blocco Batteria di KDE · disattivo"
+        }
+        QQC.Label {
+            Layout.fillWidth: true
+            visible: root.plasmaError.length > 0
+            text: root.plasmaError
+            wrapMode: Text.Wrap
+        }
+        QQC.Label {
+            visible: root.plasmaControl !== null
+            text: "Timer Bancha (separato)"
             font.bold: true
         }
         QQC.ComboBox {
@@ -186,6 +268,12 @@ PlasmoidItem {
             text: root.errorText
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
+        }
+        QQC.Button {
+            visible: root.plasmaControl !== null
+            enabled: root.known && !root.busy
+            text: root.powerState === 0 ? "Avvia timer Bancha" : "Disattiva timer Bancha"
+            onClicked: root.run("toggle")
         }
         QQC.Button {
             text: "Preferenze…"

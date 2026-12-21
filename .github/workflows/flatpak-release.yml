@@ -58,6 +58,7 @@ jobs:
           node --input-type=module --check < gnome/extension.js
           sh gnome/test-setup.sh
           sh kde/test-setup.sh
+          node --test kde/test-panel.cjs
           python3 tests/test_universal_setup.py
 
       - name: Build and verify the Flatpak

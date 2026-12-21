@@ -108,18 +108,16 @@ impl cosmic::Application for Awake {
     }
 
     fn view(&self) -> Element<'_, Message> {
+        let svg: &[u8] = if self.known && self.power.0 != OFF {
+            include_bytes!("../tea-filled.svg")
+        } else {
+            include_bytes!("../tea-outline.svg")
+        };
         let icon = self
             .core
             .applet
-            .icon_button_from_handle(widget::icon::from_raster_bytes(
-                include_bytes!("../../packaging/io.github.bigimattia.Bancha.png").as_slice(),
-            ))
+            .icon_button_from_handle(widget::icon::from_svg_bytes(svg).symbolic(true))
             .on_press(Message::Toggle);
-        let icon = if self.known && self.power.0 != OFF {
-            icon.class(cosmic::theme::Button::Suggested)
-        } else {
-            icon
-        };
         cosmic::iced::widget::mouse_area(icon)
             .on_right_press(Message::Pop)
             .into()

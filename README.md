@@ -67,7 +67,7 @@ bancha settings screen on
 bancha settings screen off
 ```
 
-`power on` e `power toggle` senza durata usano l’ultima durata salvata (senza scadenza al primo avvio). Nella GUI, «PC attivo» parte con un clic e senza dialogo. Il selettore «Durata» salva la scelta per la prossima attivazione senza cambiare un timer in corso. In COSMIC, GNOME e Plasma, il clic sinistro sull’icona commuta direttamente «PC attivo» con la durata salvata; il tasto destro apre durata e preferenze. Le durate personalizzate accettano `s`, `m`, `h`, `d` (fino a sette giorni). Lo stato indica `requested` quando il backend non conferma l’inibizione. «Mantieni acceso lo schermo» è attivo come preferenza predefinita. Il controllo GUI è disabilitato quando «PC attivo» è spento, ma conserva il valore. `settings screen on|off` può configurarlo da terminale anche a PC attivo spento, senza accendere lo schermo.
+`power on` e `power toggle` senza durata usano l’ultima durata salvata (senza scadenza al primo avvio). Nella GUI, «PC attivo» parte con un clic e senza dialogo. Il selettore «Durata» salva la scelta per la prossima attivazione senza cambiare un timer in corso. In COSMIC e GNOME il clic sinistro commuta «PC attivo» con la durata salvata; il tasto destro apre durata e preferenze. Su Plasma il clic sinistro commuta il blocco manuale di Batteria di KDE, quando disponibile; il timer indipendente di Bancha resta nel menu. Le durate personalizzate accettano `s`, `m`, `h`, `d` (fino a sette giorni). Lo stato indica `requested` quando il backend non conferma l’inibizione. «Mantieni acceso lo schermo» è attivo come preferenza predefinita. Il controllo GUI è disabilitato quando «PC attivo» è spento, ma conserva il valore. `settings screen on|off` può configurarlo da terminale anche a PC attivo spento, senza accendere lo schermo.
 
 Per una scorciatoia, crea un comando personalizzato in **Impostazioni → Tastiera** del desktop. Per esempio, per attivare/disattivare il blocco da un’ora:
 
@@ -85,7 +85,7 @@ Una durata in corso conserva la scadenza originale e non modifica la durata dell
 
 ## Nei pannelli desktop
 
-- **COSMIC**: apri Impostazioni → Desktop → Pannello → Applet e aggiungi **Bancha**. Il pulsante usa la stessa icona della GUI. Su Flatpak che filtrano `X-CosmicApplet`, lo script crea un launcher locale; il binario resta sandboxato. [Dettagli e rimozione](cosmic/README.md).
+- **COSMIC**: apri Impostazioni → Desktop → Pannello → Applet e aggiungi **Bancha**. Il pulsante usa una tazza monocromatica coordinata con macOS: vuota da spenta e piena da attiva, senza sfondo di stato. L’icona della GUI resta colorata. Su Flatpak che filtrano `X-CosmicApplet`, lo script crea un launcher locale; il binario resta sandboxato. [Dettagli e rimozione](cosmic/README.md).
 - **GNOME**: lo script registra l’estensione e prova ad attivarla da GNOME Shell. Se la sessione non la vede ancora, esci e rientra. [Dettagli e rimozione](gnome/README.md).
 - **KDE Plasma 6**: apri Modalità modifica → Aggiungi oggetti e cerca **Bancha**. [Requisiti e rimozione](kde/README.md).
 
