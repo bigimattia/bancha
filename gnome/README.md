@@ -7,7 +7,7 @@ Clic sinistro per attivare o disattivare con la durata salvata; clic destro per 
 Dal desktop GNOME, con lo script della release e il bundle locale:
 
 ```sh
-sh bancha-setup.sh --install ./bancha-0.3.2-x86_64.flatpak
+sh bancha-setup.sh --install ./bancha-0.3.4-x86_64.flatpak
 ```
 
 Per un’installazione già presente, esegui `sh bancha-setup.sh`. Aggiungi `--system` se Bancha è installato a livello di sistema. Lo script copia l’estensione nella cartella dell’utente da un’installazione Flatpak; non cambia le impostazioni di sicurezza globali. Se GNOME non la trova subito oppure se hai aggiornato i file, esci e rientra nella sessione. Per abilitarla manualmente: `gnome-extensions enable bancha@bigimattia.github.io`.

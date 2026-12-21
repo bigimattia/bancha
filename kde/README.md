@@ -18,7 +18,7 @@ nativo di KDE. Su installazioni senza il controller QML privato di Plasma, il
 clic sinistro conserva il comportamento precedente e commuta il timer Bancha.
 
 ```sh
-sh bancha-setup.sh --install ./bancha-0.3.2-x86_64.flatpak
+sh bancha-setup.sh --install ./bancha-0.3.4-x86_64.flatpak
 ```
 
 Per registrare un bundle già installato, usa `sh bancha-setup.sh`. Se Bancha
